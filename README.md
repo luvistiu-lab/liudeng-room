@@ -19,6 +19,14 @@
 
 </details>
 
+## 宣传片
+
+[![留灯 · 四号房宣传片：深色暖光里，“留灯 四号房”的字样缓缓亮起](docs/media/liudeng-room-promo-poster.jpg)](docs/media/liudeng-room-promo-1080p.mp4)
+
+52 秒，1080p / 30 fps。画面全部来自这间小屋实际打开时的样子，配乐和声景为原创合成。
+
+[观看《留灯 · 四号房》宣传片（MP4，约 35 MB）](docs/media/liudeng-room-promo-1080p.mp4)
+
 ## 房间里能做什么
 
 - **转着看**：鼠标拖动旋转，滚轮缩放；`1`–`4` 切换四个机位（全景、书桌、走廊、俯视），`Esc` 退回全景。
@@ -90,7 +98,8 @@ public/
   models/dorm.glb                 宿舍模型
   draco/                          Draco 解码器
 scripts/blender/export_dorm_glb.py 从 .blend 重新导出 GLB
-docs/                             截图；另留有最初的开发与验收记录，不是入门必读
+docs/                             截图、宣传片与海报；另留有最初的开发与验收记录，不是入门必读
+  media/                          宣传片成片与海报
 ```
 
 ## 目前的边界
