@@ -1,6 +1,6 @@
 # 留灯 · 四号房 — 进度、验证与验收记录
 
-> **记录口径（最终同步 2026-12-20 11:58，Asia/Shanghai）**：本文件记录 `/room` 陪伴空间从基线到最终构建的完成情况、实际跑过的验证、验收发现及修复状态。源码依据为最终冻结快照（`RoomStage.ts` / `roomState.ts` 11:43:32，`room.css` 11:13:32）；验收证据来自领队与独立 `final-qa` 在最终包上的原始日志，以及 `.tmp/reports/` 的专项终稿。文档工程师只读核对源码与产物，唯一亲自执行的验证命令是 `pnpm typecheck`（10:56:32，exit 0）；**本文档中的 build、浏览器回归与探针数据均由领队 / QA 执行并记录，不是文档工程师重跑**。
+> **记录口径（交付提交同步 2026-12-20 12:05，Asia/Shanghai）**：本文件记录 `/room` 陪伴空间从基线到最终构建的完成情况、实际跑过的验证、验收发现及修复状态。源码依据为最终冻结快照（`RoomStage.ts` / `roomState.ts` 11:43:32，`room.css` 11:13:32）；验收证据来自领队与独立 `final-qa` 在最终包上的原始日志，以及 `.tmp/reports/` 的专项终稿。文档工程师只读核对源码与产物，唯一亲自执行的验证命令是 `pnpm typecheck`（10:56:32，exit 0）；**本文档中的 build、浏览器回归与探针数据均由领队 / QA 执行并记录，不是文档工程师重跑**。
 >
 > **最终结论引用**：`final-qa` 最终独立报告 `.tmp/reports/final-qa.md`（11:57:01 重写，35,133 B，v2）顶部判定 **可发布（Release GO），无阻塞项**；适用范围仅 11:43:47 的最终生产包与报告 §8 声明的边界，**不外推到真机、真实音频听感、未重跑的专项或后续改动**。`.tmp/` 是验收过程目录，不进仓库、不是交付物；克隆仓库后需按下文命令自建与自测。
 
@@ -11,6 +11,7 @@
 | 项目 | 最终结果 | 证据 |
 | --- | --- | --- |
 | 基线提交 | `8670f0a chore: 留灯·四号房 /room 验收前基线` | `git log`；验收期间不复用该 hash 指代最终修复 |
+| 交付提交 | **`15c929e`**（完整 `15c929e5dc8da9fb0b5eb395e0bf95fac0282d28`，2026-12-20 12:03:24，`feat(room): 完成留灯·四号房 3D 陪伴空间与验收交付`，位于基线之上；20 文件、3190 insertions / 155 deletions；提交后 `git status --short` 干净） | `git log` / `git show --stat`（文档工程师 12:04 只读核对）；后续若提交仅为 docs-only 状态收尾，以 `git log -1` 为准 |
 | 最终源码与样式冻结 | 11:43:32 落盘 A2（`RoomStage.ts` 70,465 B）与 A8（`roomState.ts` 720 行 / 24,656 B）；`room.css` 11:13:32（101,097 B）、`DormPage.tsx` 11:11:59 | 文件 mtime / 字节数、`git status` |
 | 最终生产构建 | **2026-12-20 11:43:47**；`tsc --noEmit` exit 0 + `vite build` exit 0；vite 7.3.8，70 modules，3.13 s | `.tmp/qa-lead-final2-build.log`；`final-qa.md` §1 |
 | 最终 `dist/` | 10 个文件，**5,407,081 B**（约 5.16 MiB）；`index-BHYnNPtM.js` 294,948 B（gzip 94.03 kB）、`DormPage-DznC_Z6O.js` 760,728 B（gzip 209.67 kB）、`index-CAwb91SR.css` 26,154 B（6.81 kB）、`DormPage-K58ILnYV.css` 73,251 B（13.59 kB）、`index.html` 1,059 B（0.72 kB）、`dorm.glb` 2,533,240 B、`draco/*` 1,717,701 B | 构建日志与 `dist/` 实测；四个 assets 的 SHA-256 见 [`README.md`](../README.md) §3 |
@@ -22,15 +23,15 @@
 | 独立终验报告 | `.tmp/reports/final-qa.md` 11:57:01 重写为 v2 最终版（35,133 B），Release GO；旧 11:31 候选稿归档 `final-qa-1131.md` | 报告顶部与 §7 |
 
 **证据层级注意**：
-- `.tmp/reports/final-qa.md` 在 11:57:01 之前一度还是 11:31:07 候选包的旧稿；现已是最终包 v2，旧稿只作历史。其顶部 **Git 交付备注仍是占位 `__GIT_COMMIT_NOTE__`**，待领队提交后回填实际 commit hash（该文件不随仓交付）。
-- 最终 `final-qa.md` §7 写就时列出的“文档同步”待办（当时 decisions / progress / handoff 仍见旧构建与 A2 未修口径）正由本轮 11:53–11:59 的整套重写处理；是否最终闭合以领队审阅、提交及报告追加 commit 为准。**文档同步不是产品代码失败**。
+- `.tmp/reports/final-qa.md` 在 11:57:01 之前一度还是 11:31:07 候选包的旧稿；现已是最终包 v2，旧稿只作历史。该报告属验收过程证据，已归档、不随仓交付；其顶部 `__GIT_COMMIT_NOTE__` 是过程性 Git 备注占位，由 final-qa 在 `.tmp/` 内自行回填实际 commit，仓库交付状态以 `15c929e` 及后续 docs-only 收尾提交（如有）的 `git log` 为准。文档工程师只改仓库四份文档，未改 `.tmp/`。
+- 最终 `final-qa.md` §7 写就时列出的“文档同步”待办（当时 decisions / progress / handoff 仍见旧构建与 A2 未修口径）已由交付提交 `15c929e` 中的四份文档同步处理；本行为交付后的仅 docs 状态收尾（提交状态同步）。**文档同步不是产品代码失败**。
 - 独立终验的浏览器是 **Windows 11 + Chrome 159.0.8154.108 headless + SwiftShader（软件渲染）**、视口 1414×800 / DPR 1、独立 profile；不是真机或视觉人工终验。
 
 ---
 
 ## 2. Phase 0–3 实际完成内容
 
-本项目按规范的 Phase 0/1/2/3 推进；协作中没有按阶段逐一形成 git 提交（验收期间 git 历史只有基线 `8670f0a`），以下按**实际交付物**回溯归属，各阶段状态不等同于各自做过独立的最终包全套回归。
+本项目按规范的 Phase 0/1/2/3 推进；协作过程中没有按阶段逐一形成 git 提交（验收期间 git 历史只有基线 `8670f0a`；全部交付成果最终收口于 12:03:24 的 `15c929e`），以下按**实际交付物**回溯归属，各阶段状态不等同于各自做过独立的最终包全套回归。
 
 ### Phase 0 — 工程骨架、路由、品牌基线（已完成）
 
@@ -66,7 +67,7 @@
 - **音频**：`ambientEngine.ts` 全 Web Audio 程序化，四轨 `rain/wind/night/foley`（4 s 噪声缓冲/LFO/滤波器 + 一次性音效 `playClick/playDrawer/playPage/playChime/playUnlock`）；默认静音，用户点击声景按钮或注册捕获阶段首手势后恢复；`audioEnabled` 不持久化，混音 `meta.mixer` 持久化；`playDrawer` 仅由 `RoomStage` 的 `drawerOpen` 订阅调用一处（A6 双响已去重）；`playUnlock` 已实现但无调用点。**首轮 `audio-qa.md`（01:02:30）针对早期构建**，最终 11:43:47 包无专门听感/有声播放/真机复测；headless 无声卡，虚拟仪器与源码核对不等于听感通过。
 - **样式与响应式**：`room.css`（最终 11:13:32 冻结，101,097 B）含设计 token、三氛围配色、断点/触屏（`@media (hover:none)`/`pointer:coarse`）与减动效规则、`safe-area-inset` 安全区、toast/面板样式；`style-eng` 终稿报告（`.tmp/reports/style-eng.md`，11:20:09）覆盖 13 视口首屏与 132 组富数据面板（`css-views-final2.*` 11:15:02 等）、`css-features-*` 对台灯/抽屉/兜底/深夜/弹层状态的核验，对应冻结 CSS。注意其 JSON/log 含桌面鼠标锚点约 27px（粗指针媒体查询 36px）等小于 44px 的触控目标、以及部分小视口夜间便签显示的记录；标签避让以 `stage-eng` 最终矩阵为准（见 §4）。
 - **无障碍与减动效修复**：`prefers-reduced-motion` 接入 3D（停止逐帧渲染、`drawStill()` 按需单帧、`cutaway.snap`、`motionQuery.change` 实时切换）；帮助/主人入口 dialog 焦点陷阱 + `aria-modal` + Esc 关闭并归还焦点 + `aria-expanded`；toast 单一 `role="status"`/`aria-live="polite"`/`aria-atomic="true"` live region + 外层 `pointer-events:none`；`safe-area-inset-*`；焦点可见规则；但仍有开放项（pinch、anchor `blur()` 丢焦点、3D 无读屏替代、输入框内 Esc 仍关面板等，见 §4）。
-- **最终包回归**：独立 `final-qa` 三套件 + A2 探针（§1 表），以及领队 `final2` 四组回归。**以上是最终仓库状态的正式验收记录；文档定稿与提交由领队收口。**
+- **最终包回归**：独立 `final-qa` 三套件 + A2 探针（§1 表），以及领队 `final2` 四组回归。**以上是最终仓库状态的正式验收记录；四份文档与 15 个源码修改已于 12:03:24 收口为交付提交 `15c929e`，后续仅余 docs-only 提交状态同步（以 `git log` 为准）。**
 
 ---
 
@@ -77,7 +78,7 @@
 | 命令 | 执行者 / 时间 | 结果 | 备注 |
 | --- | --- | --- | --- |
 | `pnpm typecheck`（实际脚本 `tsc --noEmit`） | 文档工程师，10:56:32 | **exit 0** | pnpm 12 给出 `package.json` `pnpm` 字段与 esbuild 安装脚本警告，不影响 `tsc`；本环境 Node 版本按领队指定运行时，最终构建日志为 vite 7.3.8 |
-| 只读核对 `dist/`、`git status`、报告文件 mtime | 文档工程师，11:52–11:58 | 与 §1 一致 | 未执行 `build`、未运行 QA、未改动源码/产物 |
+| 只读核对 `dist/`、`git status`/`git log`、报告文件 mtime | 文档工程师，11:52–11:58；12:04 核对 `15c929e` 与干净工作树 | 与 §1 一致 | 未执行 `build`、未运行 QA、未改动源码/产物；12:05 仅同步四份 docs 的提交状态 |
 
 > 文档工程师**未亲自跑 `vite build` 或浏览器 QA**；以下均由领队 / QA 执行，证据在 `.tmp/`（不随仓交付）。
 
@@ -115,7 +116,7 @@
 | `stage-eng.md` | 11:25:29（终稿） | 70,465 B 最终语义（A2 缓动不涉及相机）；72 组合 65 过，7 项为 320 宽夜间便签主动隐藏；雨天 1440×900 4/4；`overlaps/clipped/uiHits` 空 | headless 桌面；触屏真机未测；pinch 不在实现 |
 | `audio-qa.md` | 01:02:30 | 首轮程序化音频路径与虚拟仪器 | 针对早期构建；最终包无音频听感/有声复测 |
 | `interaction-qa.md` / `visual-qa.md` / `resilience-qa.md` / `responsive-qa.md` | 01:11:42 / 01:07:35 / 00:55:13 / 10:52:33 | 首轮/中期交互、视觉、弹性、响应式初验，发现已并入修复清单 | 对应早期或中间构建；不能当作最终包的量化结论 |
-| 最终独立报告 | `final-qa.md` 11:57:01（v2，35,133 B） | 汇总最终包三套件 + A2 探针，Release GO；§8 边界见下 | 写就时文档同步待办未完成（本轮处理），Git 备注待回填 |
+| 最终独立报告 | `final-qa.md` 11:57:01（v2，35,133 B） | 汇总最终包三套件 + A2 探针，Release GO；§8 边界见下 | 文档同步待办已由交付提交 `15c929e` 处理；报告属 `.tmp/` 过程证据不随仓交付，顶部 Git 备注占位由 final-qa 在 `.tmp/` 自行回填 |
 
 **最终独立报告明确的验收边界（不得外推）**：真实音频听感与有声播放；审美与 3D 画面质量；多断点/移动触控/软键盘/Safari/Firefox；全量无障碍（对比度像素、读屏、完整 Tab 顺序由专项或人工补）；完整业务面（图片、损坏备份、IDB 不可用等由专项/人工补）；重新构建。未做真实触屏手机、真实读屏、iOS Safari、Windows 高对比模式测试；headless SwiftShader 的帧率不代表真机 GPU。
 
@@ -161,17 +162,16 @@
 
 | 提交 | 内容 / 状态 |
 | --- | --- |
-| `8670f0a` `chore: 留灯·四号房 /room 验收前基线` | 仓库唯一已有提交（验收开始时与文档工程师 11:57 核对时均只有它）。它不包含验收期间任何修复成果 |
-| 验收期间的修改（未提交） | 15 个已修改文件：`src/features/room/audio/ambientEngine.ts`、`src/features/room/components/{DormPage,DormScene,RoomHud,SidePanels}.tsx`、`src/features/room/scene/{RoomStage,WhiteRoom,cutaway,materials,meshBinder,useDormModel}.ts`、`src/features/room/state/roomState.ts`、`src/features/room/storage/roomStore.ts`、`src/features/room/types.ts`、`src/styles/room.css`；另有本次文档 `README.md`、`docs/` 与领队补存的规格副本 `ROOM_3D_SPEC.md`（11:57 `git status --short` 共 18 项）。`dist/` 与 `.tmp/` 被 `.gitignore` 忽略，不入库 |
-| 最终交付提交 | **由领队在本轮文档冻结、审阅后完成**。截至 11:58 本文档落盘时 git 历史仍只有基线，文档不预写未知 hash；交付后以 `git log -1 --stat` 查看实际提交，并验证 `git status` 干净（`dist/`、`.tmp/` 忽略除外） |
+| 交付提交 `15c929e` | **2026-12-20 12:03:24，`feat(room): 完成留灯·四号房 3D 陪伴空间与验收交付`**（完整 `15c929e5dc8da9fb0b5eb395e0bf95fac0282d28`，位于基线 `8670f0a` 之上）。`git show --stat`：20 文件、3190 insertions / 155 deletions = 15 个源码/样式文件修改（`src/features/room/audio/ambientEngine.ts`、`src/features/room/components/{DormPage,DormScene,RoomHud,SidePanels}.tsx`、`src/features/room/scene/{RoomStage,WhiteRoom,cutaway,materials,meshBinder,useDormModel}.ts`、`src/features/room/state/roomState.ts`、`src/features/room/storage/roomStore.ts`、`src/features/room/types.ts`、`src/styles/room.css`）+ 5 个新文件（`README.md`、`docs/room-decisions.md`、`docs/room-progress.md`、`docs/room-handoff.md`、`ROOM_3D_SPEC.md`）。提交后 `git status --short` 干净；`dist/`、`.tmp/`、`node_modules/` 被 `.gitignore` 忽略，不入库。验收对象仍是 11:43:47 构建，提交未改源码/产物内容 |
+| 后续 docs-only 状态收尾 | 交付提交后只同步文档中的提交状态（不改验收口径、源码、样式、GLB、`dist/` 或包）；由领队审阅后原子提交，如已落盘以 `git log -1` 为准。文档状态收尾不是验收失败，也不触发重新构建 |
 
-> `.tmp/reports/final-qa.md` 顶部的 Git 交付备注为 `__GIT_COMMIT_NOTE__` 占位，待领队提交后回填；该文件属过程证据不随仓交付。交付提交应由领队原子提交文档与源码（不夹带 `.tmp`/`dist`），提交后无须再改产品代码；若任何 `src/`、样式再次修改，需重建并整套重验（final-qa 报告 §7）。
+> `.tmp/reports/final-qa.md` 属验收过程证据，已归档、不随仓交付；顶部的 `__GIT_COMMIT_NOTE__` 是过程性 Git 备注占位，由 final-qa 在 `.tmp/` 内自行回填，不属仓库交付物。交付提交 `15c929e` 已收口验收源码与文档；若任何 `src/`、样式以后再次修改，必须重建并整套重验（final-qa 报告 §7）。
 
 ---
 
 ## 7. 待办、限制与后续
 
-**交付前（领队负责）**：① 审阅并提交四份文档、15 个源码文件与 `ROOM_3D_SPEC.md`；② 若 `.tmp/reports/final-qa.md` 仍保留 `__GIT_COMMIT_NOTE__`，用实际 commit hash 回填其过程报告，不需要改仓库代码；③ 部署静态托管时配置 `/room` 回退（README §3）。
+**交付后与上线前事项**：① 验收源码、四份文档与规格副本已由交付提交 `15c929e` 收口（20 文件，工作树干净）；本次仅 docs 的提交状态收尾由领队审阅后原子提交，以 `git log -1` 为准。② `.tmp/reports/final-qa.md` 顶部的过程性 Git 备注占位由 final-qa 在 `.tmp/` 内回填，不属仓库交付物；③ 部署静态托管时配置 `/room` 回退（README §3），并完成真机触屏/读屏/音频听感等人工补验（本文件 §4 与 handoff §10 的未验项）。
 
 **已知限制（不阻断最终包 Release GO，但必须随文档披露）**：
 - 双指 pinch 未实现而提示仍写“双指缩放”；Esc 帮助文案与实际三步不一致；“深夜只剩台灯”是观感表述。
@@ -185,4 +185,4 @@
 
 ---
 
-*本记录由交付文档工程师（docs-eng）在 2026-12-20 00:03–00:14、11:10–11:17、11:22–11:58 多轮读取源码/报告后整理；11:26–11:58 随最终构建、领队 `final2` 回归、final-qa v2 报告与 A2 探针多次回填。验收原始数据属于执行者（领队/QA）；文档工程师只读核对与运行过 `pnpm typecheck`。*
+*本记录由交付文档工程师（docs-eng）在 2026-12-20 00:03–00:14、11:10–11:17、11:22–11:58 多轮读取源码/报告后整理；11:26–11:58 随最终构建、领队 `final2` 回归、final-qa v2 报告与 A2 探针多次回填；12:04–12:05 只读核对并同步交付提交 `15c929e`（源码/产物/验收口径未变）。验收原始数据属于执行者（领队/QA）；文档工程师只读核对与运行过 `pnpm typecheck`。*

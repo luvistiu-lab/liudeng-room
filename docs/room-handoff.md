@@ -28,8 +28,8 @@ pnpm preview      # http://127.0.0.1:4173/ （用于验收最终产物）
 > 最终包（11:43:47）的自动化结论见 [`room-progress.md`](room-progress.md) §1；以下是**上线责任人的发布前动作**，不要拿旧构建或旧报告替代。
 
 **提交与产物**
-- [ ] `git log -1 --stat` 看到最终交付提交；`git status --short` 干净（`dist/`、`.tmp/`、`node_modules/` 本应被忽略）。验收期最终修复提交由领队完成；文档同步可能为后续 docs-only commit，以 `git log` 为准。
-- [ ] 审阅变更范围：15 个源码/样式文件改动 + `README.md`、`docs/` + `ROOM_3D_SPEC.md`；确认没有把 `.tmp/`、`dist/`、备份文件、口令或私密手记带进提交。
+- [ ] `git log --stat -1` 看到交付提交 **`15c929e`**（完整 `15c929e5dc8da9fb0b5eb395e0bf95fac0282d28`，2026-12-20 12:03:24，`feat(room): 完成留灯·四号房 3D 陪伴空间与验收交付`，位于基线 `8670f0a` 之上）；`git status --short` 干净（`dist/`、`.tmp/`、`node_modules/` 本应被忽略）。若仓库另有后续提交，应仅为 docs-only 的文档状态收尾，以 `git log -1` 为准；`git diff 15c929e..HEAD -- src public package.json pnpm-lock.yaml vite.config.ts` 应为空。
+- [ ] 核对交付提交 `15c929e` 的范围：`git show --stat 15c929e` 为 20 文件、3190 insertions / 155 deletions = 15 个源码/样式文件修改 + 5 个新文件（`README.md`、`docs/room-decisions.md`、`docs/room-progress.md`、`docs/room-handoff.md`、`ROOM_3D_SPEC.md`）；确认提交未包含 `.tmp/`、`dist/`、`node_modules/`、备份文件、口令或私密手记。`.tmp/reports/final-qa.md` 属过程证据，不随仓交付，其顶部 Git 备注占位由 final-qa 在 `.tmp/` 自行回填。
 - [ ] 在干净环境执行 `pnpm install` → `pnpm typecheck` → `pnpm build`，记录退出码。最终包证据：`typecheck` exit 0、`vite build` exit 0（vite 7.3.8，70 modules，3.13 s）；**文档工程师未代跑 build**。
 - [ ] 对比新 `dist/` 与最终包指纹：`index-BHYnNPtM.js` 294,948 B、`DormPage-DznC_Z6O.js` 760,728 B、`index-CAwb91SR.css` 26,154 B、`DormPage-K58ILnYV.css` 73,251 B、`index.html` 1,059 B、`models/dorm.glb` 2,533,240 B、`draco/` 4 文件 1,717,701 B，共 **10 文件 / 5,407,081 B**；四个 assets SHA-256 见 README §3。改了代码/依赖后 hash 会变，属正常，但需重跑验收。
 
