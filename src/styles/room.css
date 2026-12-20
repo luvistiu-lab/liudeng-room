@@ -1708,7 +1708,9 @@
   box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.55);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  pointer-events: auto;
+  /* 提示条只是「告知」：整条穿透点击，否则会截走下面混音卡片的滑轨与开关，
+     还会被面板的「点击外部关闭」误判成点在外面。只有关闭按钮单独可点。 */
+  pointer-events: none;
   animation: toast-in 0.28s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
@@ -1742,6 +1744,7 @@
   border-radius: 50%;
   background: transparent;
   color: rgba(246, 234, 212, 0.72);
+  pointer-events: auto;
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
@@ -4266,6 +4269,686 @@
   .capsule-entry-wrap {
     bottom: 92px;
   }
+}
+
+/* ==========================================================================
+   B · 交付打磨层 —— 触控尺寸 / 焦点环 / 窄屏与横屏排布 / 安全区
+   只做「可点、可读、不遮挡」的修正，沿用上文的色彩、圆角与字体方向。
+   ========================================================================== */
+
+/* ---- 1) 触控目标：桌面 36–40px，触屏同样达标（只增热区，不放大图形） ---- */
+.mode-pill { min-height: 40px; }
+.room-help-btn { width: 40px; height: 40px; }
+.btn--small { min-height: 36px; }
+.icon-btn--small,
+.icon-btn--tiny { min-width: 36px; min-height: 36px; }
+.camera-chip { height: 36px; }
+.quick-btn { height: 36px; }
+.atmo-btn { min-height: 36px; }
+.hud-chip { min-height: 36px; }
+.hud-play { width: 40px; height: 40px; }
+.hud-icon-btn { width: 36px; height: 36px; }
+.toast__close { min-width: 36px; min-height: 36px; }
+.color-dot { width: 36px; height: 36px; }
+
+.text-btn {
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 2px;
+}
+
+.mood-chip,
+.view-chip,
+.chip-btn {
+  align-items: center;
+  min-height: 36px;
+}
+
+/* 三维锚点本体只有二十来像素高：用伪元素把命中区向上、向两侧各扩一点（视觉不变）。
+   只向上/向左溢出，不增加元素 scrollWidth/scrollHeight，避免污染文本溢出的测量。 */
+.room-anchor::after {
+  content: '';
+  position: absolute;
+  inset: -9px 0 0 -4px;
+  border-radius: 20px;
+}
+
+/* ---- 2) 焦点：深底控件改用亮琥珀环，红棕环在深色上看不清 ---- */
+.btn--primary:focus-visible,
+.btn--ink:focus-visible,
+.hud-play:focus-visible,
+.mode-pill.is-owner:focus-visible,
+.mood-chip.is-active:focus-visible,
+.view-chip.is-active:focus-visible,
+.toast__close:focus-visible {
+  outline: 2px solid #ffd28c;
+  outline-offset: 3px;
+}
+
+/* 按下反馈：只给原来没有 :active 态的按钮补齐 */
+.mode-pill:active,
+.room-help-btn:active,
+.quick-btn:active,
+.camera-chip:active,
+.atmo-btn:active,
+.hud-chip:active,
+.text-btn:active,
+.mood-chip:active,
+.view-chip:active,
+.chip-btn:active,
+.owner-action:active {
+  transform: scale(0.97);
+}
+
+/* 滚动条悬停加深，便于感知可滚动 */
+.panel-scroll::-webkit-scrollbar-thumb:hover,
+.hud-card::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(36, 33, 28, 0.34);
+}
+
+/* 长标题：标签贴顶对齐，不再悬浮在标题段落中间 */
+.note-card__top { align-items: flex-start; }
+.note-card__top h3 { line-height: 1.5; }
+.note-card__top .tag { margin-top: 2px; }
+
+/* 深夜便签：正文本应独占一列、署名落在右下角；补上换行约束，
+   避免署名被 flex 排成第三列把正文压成窄条（320 下会把「放下。」拆行）。 */
+.night-note { flex-wrap: wrap; }
+.night-note__body { flex: 1 1 auto; min-width: 0; }
+.night-note__sign { flex: 1 1 100%; }
+
+/* ---- 3) 手机竖屏（≤760px）：安全区 + 顶栏/机位错开 + 找回快捷入口 ---- */
+@media (max-width: 760px) {
+  .room-masthead {
+    padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
+  }
+
+  .room-main {
+    padding: 0 max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .room-top-actions {
+    top: 10px;
+    right: 10px;
+    gap: 8px;
+  }
+
+  .mode-pill {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 14px 0 12px;
+    font-size: 11px;
+  }
+
+  .room-help-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .camera-bar {
+    top: 60px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  .camera-chip {
+    height: 36px;
+    gap: 6px;
+    padding: 0 12px 0 8px;
+    font-size: 11px;
+  }
+
+  .camera-chip__index {
+    padding-right: 6px;
+    font-size: 8.5px;
+  }
+
+  .room-anchor { min-height: 36px; }
+
+  /* 原先 ≤760 把四个快捷入口整组隐藏，手记/胶囊/书架/台灯在手机上没有入口。
+     现在请回来，排成 HUD 上方的一行，顺序与宽屏一致。 */
+  .room-quick {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    left: 50%;
+    right: auto;
+    top: auto;
+    bottom: calc(132px + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 32px);
+    max-width: 360px;
+    transform: translateX(-50%);
+  }
+
+  .quick-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 40px;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .quick-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .quick-btn__dot {
+    flex: none;
+    width: 4px;
+    height: 4px;
+    margin-left: 0;
+  }
+
+  /* 底部三件套整体上移，给快捷入口与胶囊抽屉入口留出一层 */
+  .room-hud-layer { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .capsule-entry-wrap { bottom: calc(180px + env(safe-area-inset-bottom, 0px)); }
+  .toast-region { bottom: calc(254px + env(safe-area-inset-bottom, 0px)); }
+
+  .panel-scroll { padding-bottom: 28px; }
+}
+
+/* 320 这类窄机：收紧快捷入口的间距与字号，四枚仍排一行不溢出 */
+@media (max-width: 340px) {
+  .room-quick { gap: 4px; }
+
+  .quick-btn {
+    gap: 4px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+
+  .quick-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+/* ---- 4) 手机横屏 / 矮窗（≤980 宽且 ≤560 高）：顶栏与机位不再相撞 ---- */
+@media (max-height: 560px) and (max-width: 980px) {
+  .room-masthead {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .room-top-actions {
+    top: 8px;
+    right: 10px;
+    gap: 8px;
+  }
+
+  .mode-pill {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 14px 0 12px;
+    font-size: 11px;
+  }
+
+  .room-help-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .camera-bar {
+    top: 64px;
+    right: 10px;
+    max-width: 280px;
+    gap: 6px;
+  }
+
+  .camera-chip {
+    height: 36px;
+    gap: 6px;
+    padding: 0 12px 0 8px;
+    font-size: 11px;
+  }
+
+  .camera-chip__index {
+    padding-right: 6px;
+    font-size: 8.5px;
+  }
+
+  .room-anchor { min-height: 36px; }
+
+  /* 矮横屏里 3D 标签与 HUD 已占满纵向空间：快捷入口保持隐藏（与基线一致），
+     手记 / 胶囊 / 书架 / 台灯仍可点场景里的锚点与底部 HUD 进入。 */
+  .room-quick { display: none; }
+
+  .room-hud-layer {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 20px);
+  }
+
+  .capsule-entry-wrap { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
+  /* 矮屏里底部没有多余空间：toast 改到顶部居中，不再压住任何底部控件 */
+  .toast-region {
+    top: 10px;
+    bottom: auto;
+    width: min(340px, calc(100% - 32px));
+  }
+}
+
+/* 真实触屏（平板 / 触摸本，主指针为粗指针）：鼠标仿真不匹配此查询，桌面鼠标环境仍保留 27px 的紧凑标签；
+   触屏上给场景锚点补足 36px 触控高度，场景侧的逐帧避让会按放大后的真实包围盒重新排布。 */
+@media (hover: none) and (pointer: coarse) {
+  .room-anchor {
+    min-height: 36px;
+  }
+}
+
+/* ---- 4.5) 夜间主题：HUD、快捷入口、机位条与顶栏浮层随房间一同熄灯 ---- */
+.room-page[data-atmosphere='night'] .mast__name {
+  color: var(--paper-light);
+}
+
+.room-page[data-atmosphere='night'] .mast__name em {
+  border-left-color: rgba(246, 234, 212, 0.22);
+}
+
+.room-page[data-atmosphere='night'] .room-masthead__note {
+  color: rgba(246, 234, 212, 0.72);
+}
+
+.room-page[data-atmosphere='night'] .hud {
+  border-color: rgba(246, 234, 212, 0.12);
+  background: rgba(20, 26, 36, 0.72);
+  color: #f6ead4;
+  box-shadow:
+    0 22px 48px -24px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.room-page[data-atmosphere='night'] .hud__divider {
+  background: rgba(246, 234, 212, 0.14);
+}
+
+.room-page[data-atmosphere='night'] .atmo-switch {
+  background: rgba(246, 234, 212, 0.08);
+}
+
+.room-page[data-atmosphere='night'] .atmo-btn {
+  color: rgba(246, 234, 212, 0.92);
+}
+
+.room-page[data-atmosphere='night'] .atmo-btn svg {
+  color: rgba(246, 234, 212, 0.64);
+}
+
+.room-page[data-atmosphere='night'] .atmo-btn:hover {
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .atmo-btn.is-active {
+  background: rgba(255, 204, 136, 0.18);
+  color: #ffe6c2;
+  box-shadow: inset 0 0 0 1px rgba(255, 204, 136, 0.22);
+}
+
+.room-page[data-atmosphere='night'] .atmo-btn.is-active svg {
+  color: #ffcc88;
+}
+
+.room-page[data-atmosphere='night'] .hud-chip {
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .hud-chip:hover,
+.room-page[data-atmosphere='night'] .hud-chip.is-open {
+  background: rgba(246, 234, 212, 0.1);
+}
+
+.room-page[data-atmosphere='night'] .hud-chip svg {
+  color: rgba(246, 234, 212, 0.72);
+}
+
+.room-page[data-atmosphere='night'] .hud-chip__state {
+  color: rgba(246, 234, 212, 0.92);
+}
+
+.room-page[data-atmosphere='night'] .hud-chip.is-active svg,
+.room-page[data-atmosphere='night'] .hud-chip.is-active .hud-chip__state {
+  color: #ffcc88;
+}
+
+.room-page[data-atmosphere='night'] .hud-timer__main {
+  background: rgba(246, 234, 212, 0.07);
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .hud-timer__main:hover,
+.room-page[data-atmosphere='night'] .hud-timer__main.is-open {
+  background: rgba(246, 234, 212, 0.13);
+}
+
+.room-page[data-atmosphere='night'] .hud-timer__label {
+  color: rgba(246, 234, 212, 0.92);
+}
+
+.room-page[data-atmosphere='night'] .hud-timer__track {
+  background: rgba(246, 234, 212, 0.16);
+}
+
+.room-page[data-atmosphere='night'] .hud.is-timing .hud-timer__time {
+  color: #ffd9a8;
+}
+
+/* 播放键保留陶土橙；暂停态换成暖纸底，免得深圆钮沉进深玻璃里 */
+.room-page[data-atmosphere='night'] .hud-play.is-running {
+  background: #f6ead4;
+  color: #2a1c10;
+  box-shadow: 0 6px 14px -7px rgba(0, 0, 0, 0.6);
+}
+
+.room-page[data-atmosphere='night'] .hud-play.is-running:hover {
+  background: #ffe6c2;
+}
+
+.room-page[data-atmosphere='night'] .hud-icon-btn {
+  color: rgba(246, 234, 212, 0.62);
+}
+
+.room-page[data-atmosphere='night'] .hud-icon-btn:hover {
+  background: rgba(246, 234, 212, 0.1);
+  color: #f6ead4;
+}
+
+/* 快捷入口：夜里换成深玻璃；台灯点亮（is-on）的那一枚仍是暖纸高亮 */
+.room-page[data-atmosphere='night'] .room-quick .quick-btn:not(.is-on) {
+  border-color: rgba(246, 234, 212, 0.14);
+  background: rgba(20, 26, 36, 0.62);
+  color: #f6ead4;
+  box-shadow: 0 6px 18px -13px rgba(0, 0, 0, 0.6);
+}
+
+.room-page[data-atmosphere='night'] .room-quick .quick-btn:not(.is-on):hover {
+  border-color: rgba(246, 234, 212, 0.3);
+  background: rgba(30, 38, 50, 0.9);
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .quick-btn:not(.is-on) svg {
+  color: rgba(246, 234, 212, 0.72);
+}
+
+.room-page[data-atmosphere='night'] .quick-btn:not(.is-on) .quick-btn__dot {
+  background: rgba(246, 234, 212, 0.22);
+}
+
+/* 访客模式切换与帮助钮（主人态 mode-pill 已是琥珀底深字，保持不动） */
+.room-page[data-atmosphere='night'] .mode-pill:not(.is-owner),
+.room-page[data-atmosphere='night'] .room-top-actions .icon-btn {
+  border-color: rgba(246, 234, 212, 0.14);
+  background: rgba(20, 26, 36, 0.62);
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .mode-pill:not(.is-owner) svg {
+  color: #ffcc88;
+}
+
+.room-page[data-atmosphere='night'] .mode-pill:not(.is-owner):hover,
+.room-page[data-atmosphere='night'] .room-top-actions .icon-btn:hover {
+  border-color: rgba(246, 234, 212, 0.3);
+  background: rgba(30, 38, 50, 0.9);
+  color: #f6ead4;
+}
+
+/* 机位条：未选中的药丸也压成深玻璃，选中态沿用原有琥珀 */
+.room-page[data-atmosphere='night'] .camera-chip:not(.is-active) {
+  border-color: rgba(246, 234, 212, 0.14);
+  background: rgba(20, 26, 36, 0.62);
+  color: #f6ead4;
+  box-shadow: 0 6px 16px -13px rgba(0, 0, 0, 0.6);
+}
+
+.room-page[data-atmosphere='night'] .camera-chip:not(.is-active) .camera-chip__index {
+  border-right-color: rgba(246, 234, 212, 0.18);
+  color: rgba(246, 234, 212, 0.86);
+}
+
+.room-page[data-atmosphere='night'] .camera-chip:not(.is-active):hover {
+  border-color: rgba(246, 234, 212, 0.3);
+  background: rgba(30, 38, 50, 0.9);
+  color: #f6ead4;
+}
+
+/* ---- 4.6) 白模提示条 / 返回全景 / 上下文丢失遮罩 ----
+ * lead 在 DormScene 内新增的非模态纸条 `.stage-fallback-note` 与 `.stage-error--lost`，
+ * 以及非全景机位时插入机位条的 `.camera-chip--back`。纸条只占角落，绝不挡锚点与 HUD；
+ * 手机 fallback 时收起左上角 caption，把同一位置让给纸条（engineer A 的 anchors 每帧避让 UI）。 */
+.stage-fallback-note {
+  position: absolute;
+  left: 26px;
+  bottom: calc(230px + env(safe-area-inset-bottom, 0px));
+  z-index: 4;
+  display: block;
+  max-width: min(330px, calc(100% - 52px));
+  padding: 9px 13px 10px 14px;
+  border: 1px solid rgba(184, 92, 61, 0.2);
+  border-left: 3px solid rgba(217, 154, 78, 0.72);
+  border-radius: 16px;
+  background: rgba(252, 248, 240, 0.9);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: 0.01em;
+  text-align: left;
+  pointer-events: auto;
+  box-shadow:
+    0 16px 34px -22px rgba(36, 33, 28, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  animation: rise-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.stage-fallback-note > span:first-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.stage-fallback-note > span:nth-child(2) {
+  color: var(--ink-soft);
+}
+
+.stage-fallback-note .text-btn {
+  margin: 0 0 0 4px;
+  padding: 1px 2px;
+  color: var(--terracotta-deep);
+  font-size: 11px;
+  font-weight: 700;
+  border-bottom-color: rgba(154, 72, 46, 0.4);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.stage-fallback-note .text-btn:hover {
+  color: var(--terracotta-deep);
+  border-bottom-color: currentColor;
+}
+
+.stage-fallback-note .text-btn:active {
+  color: #7e2f1c;
+  transform: translateY(1px);
+}
+
+/* 上下文丢失：整块复用初始错误遮罩的纸张版式，只把底再压实一点 */
+.stage-error--lost {
+  background: rgba(245, 240, 230, 0.975);
+}
+
+/* 非全景机位时的「返回全景」：陶土色描边的回程键，与 01–04 机位区分开 */
+.camera-chip--back {
+  gap: 5px;
+  padding: 0 12px 0 9px;
+  border-color: rgba(184, 92, 61, 0.3);
+  background: rgba(255, 249, 240, 0.88);
+  color: var(--terracotta-deep);
+  font-weight: 600;
+}
+
+.camera-chip--back svg {
+  flex: none;
+  color: var(--terracotta);
+}
+
+.camera-chip--back:hover {
+  border-color: rgba(184, 92, 61, 0.5);
+  background: var(--paper-light);
+  color: var(--terracotta-deep);
+}
+
+/* 夜间：不选中的机位是深玻璃，返回键要亮一点才找得到（写在通用夜规则之后，等权覆盖） */
+.room-page[data-atmosphere='night'] .camera-chip--back:not(.is-active) {
+  border-color: rgba(255, 204, 136, 0.32);
+  background: rgba(30, 24, 18, 0.72);
+  color: #ffcc88;
+}
+
+.room-page[data-atmosphere='night'] .camera-chip--back:not(.is-active) svg {
+  color: #ffcc88;
+}
+
+.room-page[data-atmosphere='night'] .camera-chip--back:not(.is-active):hover {
+  border-color: rgba(255, 204, 136, 0.5);
+  background: rgba(40, 32, 24, 0.9);
+  color: #ffe6c2;
+}
+
+.room-page[data-atmosphere='night'] .stage-fallback-note {
+  border-color: rgba(246, 234, 212, 0.16);
+  border-left-color: rgba(255, 204, 136, 0.7);
+  background: rgba(20, 26, 36, 0.86);
+  color: rgba(246, 234, 212, 0.78);
+  box-shadow:
+    0 16px 34px -22px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.room-page[data-atmosphere='night'] .stage-fallback-note > span:first-child {
+  color: #f6ead4;
+}
+
+.room-page[data-atmosphere='night'] .stage-fallback-note > span:nth-child(2) {
+  color: rgba(246, 234, 212, 0.78);
+}
+
+.room-page[data-atmosphere='night'] .stage-fallback-note .text-btn {
+  color: #ffcc88;
+  border-bottom-color: rgba(255, 204, 136, 0.4);
+}
+
+.room-page[data-atmosphere='night'] .stage-fallback-note .text-btn:hover {
+  color: #ffe6c2;
+  border-bottom-color: currentColor;
+}
+
+@media (max-width: 760px) {
+  /* fallback 时左上角只留一样东西：把 caption 收起，纸条落在 caption 原位上沿 */
+  .room-viewport:has(.dorm-stage[data-fallback='true']) .room-caption {
+    display: none;
+  }
+
+  .stage-fallback-note {
+    top: 64px;
+    bottom: auto;
+    left: 8px;
+    max-width: calc(100% - 103px);
+    padding: 7px 11px 8px 12px;
+    border-radius: 14px;
+    font-size: 10.5px;
+    line-height: 1.6;
+  }
+
+  /* 极窄屏（320）原文最多三行；超长只做省略，不把纸条撑到锚点上 */
+  .stage-fallback-note > span:first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+
+  /* 手机上只留一句「发生了什么 + 还剩下什么」，第二句安抚语隐藏，按钮独占一行 */
+  .stage-fallback-note > span:nth-child(2) {
+    display: none;
+  }
+
+  .stage-fallback-note .text-btn {
+    margin-top: 2px;
+    font-size: 10.5px;
+  }
+}
+
+/* 横屏手机：返回键并入 01–04 之后，收窄药丸内边距让 5 枚 chip 在 280px 里排两行（3+2） */
+@media (max-height: 560px) and (max-width: 980px) {
+  .camera-chip {
+    gap: 5px;
+    padding: 0 11px 0 8px;
+  }
+
+  .camera-chip__index {
+    padding-right: 5px;
+  }
+
+  .camera-chip--back {
+    gap: 5px;
+    padding: 0 11px 0 8px;
+  }
+
+  /* 横屏 fallback：收起 caption，纸条沿用桌面式左下定位（底 196px，落在相机条与 HUD 之间） */
+  .room-viewport:has(.dorm-stage[data-fallback='true']) .room-caption {
+    display: none;
+  }
+
+  .stage-fallback-note {
+    top: auto;
+    bottom: calc(196px + env(safe-area-inset-bottom, 0px));
+    left: 24px;
+    max-width: min(330px, calc(100% - 96px));
+    padding: 8px 12px 9px 13px;
+    border-radius: 15px;
+  }
+
+  /* 667 宽同时命中上面的手机块：横屏空间够，恢复完整两句，按钮回到句尾 */
+  .stage-fallback-note > span:first-child {
+    display: inline;
+    overflow: visible;
+  }
+
+  .stage-fallback-note > span:nth-child(2) {
+    display: inline;
+  }
+
+  .stage-fallback-note .text-btn {
+    margin-top: 0;
+  }
+}
+
+/* ---- 5) 高对比偏好：关键浮层的底与边更实，帧内文字不发灰 ---- */
+@media (prefers-contrast: more) {
+  .room-caption { background: rgba(252, 248, 240, 0.96); }
+  .room-page[data-atmosphere='night'] .room-caption { background: rgba(20, 22, 30, 0.94); }
+  .room-masthead__note { color: var(--ink-soft); }
+  .room-page[data-atmosphere='night'] .room-masthead__note { color: rgba(246, 234, 212, 0.84); }
+  .room-page[data-atmosphere='night'] .hud { background: rgba(18, 23, 32, 0.95); }
+  .room-page[data-atmosphere='night'] .room-quick .quick-btn:not(.is-on),
+  .room-page[data-atmosphere='night'] .mode-pill:not(.is-owner),
+  .room-page[data-atmosphere='night'] .room-top-actions .icon-btn,
+  .room-page[data-atmosphere='night'] .camera-chip:not(.is-active) { background: rgba(18, 23, 32, 0.92); }
+  .room-page[data-atmosphere='night'] .atmo-btn,
+  .room-page[data-atmosphere='night'] .hud-chip__state,
+  .room-page[data-atmosphere='night'] .hud-timer__label { color: rgba(251, 241, 223, 0.9); }
+  .btn--ghost,
+  .input,
+  .textarea { border-color: rgba(36, 33, 28, 0.42); }
 }
 
 /* 触屏 / 减少动态偏好 */

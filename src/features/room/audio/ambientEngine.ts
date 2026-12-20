@@ -3,7 +3,7 @@
 // The engine only produces sound after a user gesture (start()). Callers may safely call the
 // one-shot foley helpers at any time; they become no-ops until the graph is running.
 
-import { DEFAULT_MIX, type MixSettings, type TrackName } from '../types';
+import { DEFAULT_MIX, type Atmosphere, type MixSettings, type TrackName } from '../types';
 
 export type EngineStatus = 'idle' | 'running' | 'suspended' | 'unsupported';
 
@@ -23,6 +23,13 @@ function getAudioCtor(): AudioCtor | null {
 }
 
 const TRACK_GAIN_SCALE: Record<TrackName, number> = { rain: 0.42, wind: 0.5, night: 0.55, foley: 1.0 };
+// Weather/time-of-day shapes the same four procedural beds. The user's mixer values stay the
+// base level; these multipliers only tilt which beds are present in each atmosphere.
+const ATMOSPHERE_MIX: Record<Atmosphere, Record<TrackName, number>> = {
+  sunny: { rain: 0.16, wind: 0.55, night: 0.22, foley: 1 },
+  rainy: { rain: 1.25, wind: 1.15, night: 0.32, foley: 1 },
+  night: { rain: 0.12, wind: 0.45, night: 1.28, foley: 1 },
+};
 const NOISE_PEAK = 0.5;
 
 class AmbientEngine {
@@ -34,6 +41,7 @@ class AmbientEngine {
   private enabled = false;
   private status: EngineStatus = 'idle';
   private gains: MixSettings = { ...DEFAULT_MIX };
+  private atmosphere: Atmosphere = 'sunny';
   private listeners = new Set<() => void>();
   private oscillators: OscillatorNode[] = [];
   private snapshot: AmbientSnapshot = { status: 'idle', enabled: false, gains: { ...DEFAULT_MIX }, version: 0 };
@@ -72,6 +80,7 @@ class AmbientEngine {
         this.master = this.ctx.createGain();
         this.master.gain.value = 0;
         this.master.connect(this.ctx.destination);
+        this.attachStateHandler(this.ctx);
       }
       if (this.ctx.state !== 'running') await this.ctx.resume();
       if (!this.started) this.buildGraph();
@@ -143,14 +152,48 @@ class AmbientEngine {
     }
   }
 
+  /** Adjust how the four beds respond to the room's weather / time-of-day. */
+  setAtmosphere(mode: Atmosphere): void {
+    if (this.atmosphere === mode) return;
+    this.atmosphere = mode;
+    if (this.ctx) {
+      for (const track of Object.keys(this.gains) as TrackName[]) this.applyTrackGain(track);
+    }
+  }
+
+  get currentAtmosphere(): Atmosphere {
+    return this.atmosphere;
+  }
+
+  private trackTarget(track: TrackName): number {
+    return this.gains[track] * TRACK_GAIN_SCALE[track] * ATMOSPHERE_MIX[this.atmosphere][track];
+  }
+
+  private applyTrackGain(track: TrackName): void {
+    const g = this.trackGains[track];
+    if (!g || !this.ctx) return;
+    g.gain.setTargetAtTime(this.trackTarget(track), this.ctx.currentTime, 0.18);
+  }
+
+  private attachStateHandler(ctx: AudioContext): void {
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx) return;
+      if (ctx.state === 'running') {
+        this.status = this.enabled ? 'running' : 'suspended';
+      } else if (ctx.state === 'suspended') {
+        this.status = 'suspended';
+      } else if (ctx.state === 'closed') {
+        this.status = 'idle';
+      }
+      this.emit();
+    };
+  }
+
   setTrackGain(track: TrackName, value: number): void {
     const v = Math.min(1, Math.max(0, value));
     if (Math.abs(this.gains[track] - v) < 0.0005) return;
     this.gains = { ...this.gains, [track]: v };
-    const g = this.trackGains[track];
-    if (g && this.ctx) {
-      g.gain.setTargetAtTime(v * TRACK_GAIN_SCALE[track], this.ctx.currentTime, 0.08);
-    }
+    this.applyTrackGain(track);
     this.emit();
   }
 
@@ -162,16 +205,30 @@ class AmbientEngine {
   async shutdown(): Promise<void> {
     this.enabled = false;
     const ctx = this.ctx;
-    if (ctx && this.master) {
-      const now = ctx.currentTime;
-      this.master.gain.cancelScheduledValues(now);
-      this.master.gain.setTargetAtTime(0, now, 0.08);
-      await new Promise((resolve) => window.setTimeout(resolve, 260));
-      if (ctx.state === 'running') {
+    const master = this.master;
+    // Close synchronously from the page's point of view: ctx.close() starts releasing the
+    // hardware right away, unlike the old suspend-after-a-timer path which could be lost on unload.
+    this.ctx = null;
+    this.master = null;
+    this.started = false;
+    this.trackGains = {};
+    this.oscillators = [];
+    this.noiseCache.clear();
+    if (ctx) {
+      ctx.onstatechange = null;
+      if (master && ctx.state === 'running') {
         try {
-          await ctx.suspend();
+          master.gain.cancelScheduledValues(ctx.currentTime);
+          master.gain.setValueAtTime(0, ctx.currentTime);
         } catch {
           /* ignore */
+        }
+      }
+      if (ctx.state !== 'closed') {
+        try {
+          await ctx.close();
+        } catch {
+          /* already closing */
         }
       }
     }
@@ -261,7 +318,7 @@ class AmbientEngine {
     const master = this.master!;
     const mkTrack = (name: TrackName): GainNode => {
       const g = ctx.createGain();
-      g.gain.value = this.gains[name] * TRACK_GAIN_SCALE[name];
+      g.gain.value = this.trackTarget(name);
       g.connect(master);
       this.trackGains[name] = g;
       return g;

@@ -17,12 +17,17 @@ export function useDormModel(): ModelLoadState {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const url = `${import.meta.env.BASE_URL}models/dorm.glb`;
 
-    loadRoomModel(url, (fraction) => {
-      if (cancelled) return;
-      setState((prev) => (prev.source === 'loading' ? { ...prev, fraction } : prev));
-    })
+    loadRoomModel(
+      url,
+      (fraction) => {
+        if (cancelled) return;
+        setState((prev) => (prev.source === 'loading' ? { ...prev, fraction } : prev));
+      },
+      { signal: controller.signal },
+    )
       .then(({ scene, debug }) => {
         if (cancelled) return;
         try {
@@ -34,9 +39,9 @@ export function useDormModel(): ModelLoadState {
         useRoomStore.getState().setModelReady('glb', debug);
       })
       .catch((err: unknown) => {
+        if (cancelled) return;
         const reason = err instanceof Error ? err.message : String(err);
         console.warn(`[room] GLB load failed (${reason}); falling back to the procedural whitebox model.`);
-        if (cancelled) return;
         useRoomStore.setState({ modelError: reason });
         setState({ source: 'fallback', scene: null, fraction: 1 });
         useRoomStore.getState().setModelReady('fallback', { nodes: [], bindings: [], nodeCount: 0, meshCount: 0 });
@@ -44,6 +49,7 @@ export function useDormModel(): ModelLoadState {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
 

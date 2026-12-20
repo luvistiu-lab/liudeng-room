@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ambientEngine } from '../audio/ambientEngine';
-import { useRoomStore } from '../state/roomState';
+import { flushRoomMeta, useRoomStore } from '../state/roomState';
 import '../../../styles/room.css';
 import {
   ATMOSPHERE_LABEL,
@@ -14,6 +14,7 @@ import {
 } from '../types';
 import { DormScene } from './DormScene';
 import {
+  ArrowLeftIcon,
   CapsuleIcon,
   CloseIcon,
   DrawerIcon,
@@ -87,10 +88,14 @@ export default function DormPage() {
   const toast = useRoomStore((s) => s.toast);
   const debug = useRoomStore((s) => s.debug);
   const modelSource = useRoomStore((s) => s.modelSource);
+  const stageError = useRoomStore((s) => s.stageError);
   const atmosphere = useRoomStore((s) => s.atmosphere);
   const storageWarning = useRoomStore((s) => s.storageWarning);
 
   const [popover, setPopover] = useState<HudPopover>(null);
+  const lampTapTimesRef = useRef<number[]>([]);
+  const panelTriggerRef = useRef<HTMLElement | null>(null);
+  const panelWasOpenRef = useRef(false);
   const debugEnabled = useMemo(
     () => new URLSearchParams(window.location.search).get('debug') === '1',
     [],
@@ -136,11 +141,35 @@ export default function DormPage() {
         }
       }
       if (state.mix !== prev.mix) ambientEngine.setAllGains(state.mix);
+      if (state.atmosphere !== prev.atmosphere) ambientEngine.setAtmosphere(state.atmosphere);
     });
     return () => {
       unsubscribe();
       if (useRoomStore.getState().audioEnabled) useRoomStore.getState().setAudioEnabled(false);
       void ambientEngine.shutdown();
+    };
+  }, [hydrated]);
+
+  /* ---------- flush focus progress on hide, close audio on real page unload ---------- */
+  useEffect(() => {
+    if (!hydrated) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushRoomMeta();
+    };
+    const onPageHide = () => {
+      flushRoomMeta();
+      void ambientEngine.shutdown();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && useRoomStore.getState().audioEnabled) useRoomStore.getState().setAudioEnabled(false);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
     };
   }, [hydrated]);
 
@@ -166,12 +195,74 @@ export default function DormPage() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  /* ---------- modal side panel: initial focus, Tab containment and focus restore ---------- */
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!activePanel) {
+      if (panelWasOpenRef.current) {
+        panelWasOpenRef.current = false;
+        const trigger = panelTriggerRef.current;
+        panelTriggerRef.current = null;
+        if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const blocked = (activePanel === 'capsules' || activePanel === 'ownerMenu') && !owner;
+    if (blocked) return;
+    if (!panelWasOpenRef.current) {
+      panelWasOpenRef.current = true;
+      panelTriggerRef.current =
+        document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+          ? document.activeElement
+          : null;
+    }
+    const focusPanel = () => {
+      const panelEl = document.querySelector<HTMLElement>('.side-panel');
+      if (!panelEl) return;
+      if (!panelEl.hasAttribute('tabindex')) panelEl.setAttribute('tabindex', '-1');
+      panelEl.focus({ preventScroll: true });
+    };
+    const frame = requestAnimationFrame(focusPanel);
+    const onTabKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const panelEl = document.querySelector<HTMLElement>('.side-panel');
+      if (!panelEl) return;
+      const focusable = Array.from(
+        panelEl.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panelEl.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const current = document.activeElement as HTMLElement | null;
+      if (event.shiftKey) {
+        if (!current || current === first || current === panelEl || !panelEl.contains(current)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!current || current === last || !panelEl.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onTabKey, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onTabKey, true);
+    };
+  }, [hydrated, activePanel, owner]);
+
   /* ---------- popovers close on outside press ---------- */
   useEffect(() => {
     if (!popover) return;
     const onDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && target.closest('.hud-wrap')) return;
+      if (target && target.closest('.hud-wrap, .toast-region, .toast__close')) return;
       setPopover(null);
     };
     window.addEventListener('pointerdown', onDown);
@@ -182,7 +273,7 @@ export default function DormPage() {
   const closePanel = useCallback(() => {
     const s = useRoomStore.getState();
     s.setPanel(null);
-    if (s.shot === 'desk') s.setShot('overview');
+    if (s.shot !== 'overview') s.setShot('overview');
   }, []);
 
   const chooseShot = useCallback((id: (typeof SHOT_IDS)[number]) => {
@@ -213,12 +304,8 @@ export default function DormPage() {
 
   const toggleDrawer = useCallback(() => {
     const s = useRoomStore.getState();
+    // RoomStage 订阅 drawerOpen 的抽屉音效（含 3D 点击与回退白模），这里不再重复播放。
     s.setDrawer(!s.drawerOpen);
-    try {
-      ambientEngine.playDrawer();
-    } catch {
-      /* ignore */
-    }
   }, []);
 
   const toggleLampChip = useCallback(() => {
@@ -228,6 +315,20 @@ export default function DormPage() {
       ambientEngine.playClick();
     } catch {
       /* ignore */
+    }
+    if (s.ownerUnlocked) {
+      lampTapTimesRef.current = [];
+      return;
+    }
+    const now = performance.now();
+    const taps = lampTapTimesRef.current.filter((t) => now - t < 2600);
+    taps.push(now);
+    if (taps.length >= 5) {
+      lampTapTimesRef.current = [];
+      s.setPanel('ownerGate');
+      s.toastMsg('嗒、嗒、嗒……台灯像是在对暗号。主人模式的门开了。');
+    } else {
+      lampTapTimesRef.current = taps;
     }
   }, []);
 
@@ -251,7 +352,16 @@ export default function DormPage() {
       }
 
       const mod = event.ctrlKey || event.metaKey;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
       if (mod && event.shiftKey && event.key.toLowerCase() === 'k') {
+        // While writing a note or filling in a form, leave the keystroke to the field.
+        if (typing) return;
         event.preventDefault();
         s.setPanel(s.ownerUnlocked ? 'ownerMenu' : 'ownerGate');
         setPopover(null);
@@ -259,16 +369,7 @@ export default function DormPage() {
       }
       if (mod || event.altKey) return;
 
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (typing) return;
 
       const index = ['1', '2', '3', '4'].indexOf(event.key);
       if (index >= 0) {
@@ -305,8 +406,13 @@ export default function DormPage() {
   const safePanel =
     activePanel && !((activePanel === 'capsules' || activePanel === 'ownerMenu') && !owner) ? activePanel : null;
   const caption = ATMOSPHERE_LABEL[atmosphere].caption;
-  const sourceLabel =
-    modelSource === 'glb' ? '实景模型已就位' : modelSource === 'fallback' ? '白模舞台 · 也能安心住下' : '正在摆好房间…';
+  const sourceLabel = stageError
+    ? '三维画布未就绪 · 请再试一次'
+    : modelSource === 'glb'
+      ? '实景模型已就位'
+      : modelSource === 'fallback'
+        ? '白模舞台 · 也能安心住下'
+        : '正在摆好房间…';
 
   return (
     <div
@@ -317,6 +423,7 @@ export default function DormPage() {
       data-panel={safePanel ?? 'none'}
       data-atmosphere={atmosphere}
       data-source={modelSource}
+      data-theme={atmosphere}
     >
       <header className="room-masthead">
         <Link to="/" className="mast__brand" aria-label="留灯 · 回到门厅">
@@ -360,6 +467,8 @@ export default function DormPage() {
                 type="button"
                 className={`mode-pill${owner ? ' is-owner' : ''}`}
                 aria-label={owner ? '主人模式，打开主人菜单' : '访客模式，解锁主人模式'}
+                aria-haspopup="dialog"
+                aria-expanded={safePanel === 'ownerGate' || safePanel === 'ownerMenu'}
                 title={owner ? '打开主人菜单' : '解锁主人模式'}
                 onClick={() => openPanel(owner ? 'ownerMenu' : 'ownerGate')}
               >
@@ -370,6 +479,8 @@ export default function DormPage() {
                 type="button"
                 className="icon-btn room-help-btn"
                 aria-label="打开使用说明"
+                aria-haspopup="dialog"
+                aria-expanded={safePanel === 'help'}
                 title="使用说明"
                 onClick={() => openPanel('help')}
               >
@@ -418,6 +529,19 @@ export default function DormPage() {
             </div>
 
             <div className="camera-bar" role="group" aria-label="镜头机位">
+              {shot !== 'overview' && (
+                <button
+                  type="button"
+                  className="camera-chip camera-chip--back"
+                  data-camera-back="true"
+                  aria-label="返回全景"
+                  title="返回全景（按 Esc）"
+                  onClick={() => chooseShot('overview')}
+                >
+                  <ArrowLeftIcon size={13} />
+                  <span>返回全景</span>
+                </button>
+              )}
               {SHOT_IDS.map((id, index) => (
                 <button
                   key={id}
@@ -473,9 +597,16 @@ export default function DormPage() {
 
             {debugEnabled && <DebugOverlay debug={debug} />}
 
-            <div className="toast-region" aria-live="polite">
+            <div className="toast-region">
               {toast && (
-                <div className="toast" key={toast.id} role="status" data-testid="room-toast">
+                <div
+                  className="toast"
+                  key={toast.id}
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  data-testid="room-toast"
+                >
                   <span className="toast__mark" aria-hidden="true" />
                   <p>{toast.text}</p>
                   <button

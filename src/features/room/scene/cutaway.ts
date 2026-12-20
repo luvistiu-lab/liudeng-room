@@ -128,6 +128,18 @@ export class CutawayController {
     return this.groups.get(key)?.alpha ?? 1;
   }
 
+  /** Reduced motion: jump every shell to its target instead of easing, then apply once. */
+  snap(cam: THREE.Vector3) {
+    const targets = this.computeTargets(cam);
+    for (const key of KEYS) {
+      const g = this.groups.get(key);
+      if (!g) continue;
+      g.target = targets[key];
+      g.alpha = g.target;
+    }
+    this.update(0, cam);
+  }
+
   holdOpen() {
     // Immediately show every wall (used before the first frame so there is no flash).
     for (const g of this.groups.values()) {

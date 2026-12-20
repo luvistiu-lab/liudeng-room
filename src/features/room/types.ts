@@ -71,6 +71,8 @@ export interface Capsule {
   imageDataUrl?: string;
   unlockAt: number;
   createdAt: number;
+  /** Set the moment the owner breaks the seal; persisted so "opened" survives reloads and backups. */
+  openedAt?: number;
 }
 export interface CapsuleInput {
   title: string;

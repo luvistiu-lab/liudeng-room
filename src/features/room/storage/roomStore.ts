@@ -42,6 +42,17 @@ interface MemoryMirror {
 const memory: MemoryMirror = { notes: [], capsules: [], milestones: [], meta: {} };
 let dbPromise: Promise<IDBDatabase> | null = null;
 let dbUnavailable = false;
+let storageFailureHandler: ((message: string) => void) | null = null;
+
+/** The state layer registers here so a failed IndexedDB write becomes a visible, dismissible warning. */
+export function setStorageFailureHandler(handler: ((message: string) => void) | null): void {
+  storageFailureHandler = handler;
+}
+
+function reportWriteFailure(err: unknown): void {
+  console.warn('[room] could not save to IndexedDB', err);
+  storageFailureHandler?.('这次改动没能写入本地存储，刷新后可能会丢失。请检查浏览器的存储权限或剩余空间。');
+}
 let storageMode: 'indexeddb' | 'memory' = 'indexeddb';
 
 function hasIDB(): boolean {
@@ -119,9 +130,23 @@ export function currentStorageMode(): 'indexeddb' | 'memory' {
   return storageMode;
 }
 
+/** The tiny metadata mirror written by putMeta(); used only when IndexedDB is unavailable. */
+function readMetaMirror(): RoomMeta | null {
+  try {
+    const raw = localStorage.getItem(LS_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RoomMeta;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadAll(): Promise<LoadedRoom> {
   const db = await getDb();
   if (!db) {
+    const mirror = readMetaMirror();
+    if (mirror) memory.meta = mirror;
     return { ...cloneMemory(), storageMode: 'memory' };
   }
   try {
@@ -139,7 +164,7 @@ export async function loadAll(): Promise<LoadedRoom> {
     memory.notes = notes ?? [];
     memory.capsules = capsules ?? [];
     memory.milestones = milestones ?? [];
-    memory.meta = meta ?? {};
+    memory.meta = meta ?? readMetaMirror() ?? {};
     return {
       notes: sortByTime(memory.notes, 'createdAt'),
       capsules: sortByTime(memory.capsules, 'createdAt'),
@@ -151,6 +176,8 @@ export async function loadAll(): Promise<LoadedRoom> {
     console.warn('[room] loading IndexedDB failed, using in-memory mirror', err);
     dbUnavailable = true;
     storageMode = 'memory';
+    const mirror = readMetaMirror();
+    if (mirror) memory.meta = mirror;
     return { ...cloneMemory(), storageMode: 'memory' };
   }
 }
@@ -173,7 +200,7 @@ export async function putNote(note: Note): Promise<void> {
     tx.objectStore('notes').put(note);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not persist note', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -186,7 +213,7 @@ export async function deleteNote(id: string): Promise<void> {
     tx.objectStore('notes').delete(id);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not delete note', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -199,7 +226,7 @@ export async function putCapsule(capsule: Capsule): Promise<void> {
     tx.objectStore('capsules').put(capsule);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not persist capsule', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -212,7 +239,7 @@ export async function deleteCapsule(id: string): Promise<void> {
     tx.objectStore('capsules').delete(id);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not delete capsule', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -225,7 +252,7 @@ export async function putMilestone(milestone: Milestone): Promise<void> {
     tx.objectStore('milestones').put(milestone);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not persist milestone', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -238,7 +265,7 @@ export async function deleteMilestone(id: string): Promise<void> {
     tx.objectStore('milestones').delete(id);
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not delete milestone', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -257,7 +284,7 @@ export async function putMeta(meta: RoomMeta): Promise<void> {
     tx.objectStore('meta').put(meta, 'room');
     await transactionDone(tx);
   } catch (err) {
-    console.warn('[room] could not persist meta', err);
+    reportWriteFailure(err);
   }
 }
 
@@ -459,6 +486,7 @@ export function parseBackup(raw: unknown): ParseResult {
       content: c.content,
       unlockAt: c.unlockAt,
       createdAt: isFiniteNumber(c.createdAt) ? c.createdAt : Date.now(),
+      ...(isFiniteNumber(c.openedAt) && c.openedAt > 0 ? { openedAt: c.openedAt } : {}),
       ...(imageDataUrl ? { imageDataUrl } : {}),
     });
   }

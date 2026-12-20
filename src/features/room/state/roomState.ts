@@ -14,6 +14,7 @@ import {
   putMilestone as dbPutMilestone,
   putNote as dbPutNote,
   replaceAll,
+  setStorageFailureHandler,
   verifyPassphrase,
   BACKUP_LIMITS,
 } from '../storage/roomStore';
@@ -73,6 +74,7 @@ export interface RoomStore {
   debug: DebugInfo;
   modelSource: 'glb' | 'fallback' | 'loading';
   modelError: string | null;
+  stageError: string | null;
   sceneEpoch: number;
   lateNight: boolean;
   audioEnabled: boolean;
@@ -95,6 +97,7 @@ export interface RoomStore {
   deleteNote: (id: string) => void;
 
   addCapsule: (input: CapsuleInput) => { ok: boolean; error?: string };
+  revealCapsule: (id: string) => void;
   deleteCapsule: (id: string) => void;
 
   addMilestone: (input: MilestoneInput, opts?: { silent?: boolean; auto?: boolean }) => Milestone | null;
@@ -114,6 +117,7 @@ export interface RoomStore {
   tick: (deltaSec: number) => void;
 
   setModelReady: (source: 'glb' | 'fallback', debug: Omit<DebugInfo, 'source'>) => void;
+  setStageError: (message: string | null) => void;
   bumpSceneEpoch: () => void;
 }
 
@@ -130,9 +134,16 @@ function detectLateNight(date = new Date()): boolean {
   return minutes >= 30 && minutes < 300; // 00:30 <= t < 05:00 local time
 }
 
-function metaFromState(s: RoomStore): RoomMeta {
+/**
+ * Whether the current atmosphere was chosen by the user (or restored from a
+ * backup). Until then it is only an inferred default from the system/host
+ * theme, so meta writes must not freeze that guess as a saved preference.
+ */
+let atmosphereChosen = false;
+
+function metaFromState(s: RoomStore, includeAtmosphere = atmosphereChosen): RoomMeta {
   return {
-    atmosphere: s.atmosphere,
+    ...(includeAtmosphere ? { atmosphere: s.atmosphere } : {}),
     mixer: s.mix,
     focusSeconds: Math.floor(s.focusSeconds),
     pomodoroCount: s.pomodoroCount,
@@ -169,23 +180,30 @@ function systemDefaultAtmosphere(): Atmosphere {
   return systemPrefersDark() ? 'night' : 'sunny';
 }
 
-/** Award any cumulative-focus milestones crossed between `prev` and `next` seconds. */
-function awardFocusMilestones(prev: number, next: number): void {
-  if (next <= prev) return;
+interface FocusRewards {
+  count: number;
+  messages: string[];
+}
+
+/**
+ * Award any cumulative-focus milestones crossed between `prev` and `next` seconds.
+ * Announcements are returned to the caller so one tick can play a single chime and choose
+ * which toast stays visible (e.g. a finished pomodoro wins over its simultaneous milestone).
+ */
+function awardFocusMilestones(prev: number, next: number): FocusRewards {
+  const rewards: FocusRewards = { count: 0, messages: [] };
+  if (next <= prev) return rewards;
   for (const def of AUTO_MILESTONES) {
     if (!(prev < def.thresholdSeconds && next >= def.thresholdSeconds)) continue;
     const s = useRoomStore.getState();
     if (s.milestones.some((m) => m.title === def.title)) continue;
     const earned = s.addMilestone({ title: def.title, category: 'focus', color: def.color }, { auto: true, silent: true });
     if (earned) {
-      s.toastMsg(`新里程碑：${def.title}。${def.detail}`);
-      try {
-        ambientEngine.playChime();
-      } catch {
-        /* audio is optional */
-      }
+      rewards.count += 1;
+      rewards.messages.push(`新里程碑：${def.title}。${def.detail}`);
     }
   }
+  return rewards;
 }
 
 export const useRoomStore = create<RoomStore>()((set, get) => ({
@@ -211,6 +229,7 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
   debug: { source: null, nodes: [], bindings: [] },
   modelSource: 'loading',
   modelError: null,
+  stageError: null,
   sceneEpoch: 0,
   lateNight: false,
   audioEnabled: false,
@@ -222,8 +241,10 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
       const loaded = await loadAll();
       console.info('[room] hydrated from', loaded.storageMode, '·', loaded.notes.length, 'notes,', loaded.capsules.length, 'capsules,', loaded.milestones.length, 'milestones');
       const meta = loaded.meta ?? {};
-      const atmosphere: Atmosphere =
-        meta.atmosphere && (ATMOSPHERES as readonly string[]).includes(meta.atmosphere) ? meta.atmosphere : systemDefaultAtmosphere();
+      const savedAtmosphere: Atmosphere | null =
+        meta.atmosphere && (ATMOSPHERES as readonly string[]).includes(meta.atmosphere) ? meta.atmosphere : null;
+      atmosphereChosen = savedAtmosphere !== null;
+      const atmosphere: Atmosphere = savedAtmosphere ?? systemDefaultAtmosphere();
       const mix = mergeMixer(meta.mixer);
       const focusSeconds = typeof meta.focusSeconds === 'number' && Number.isFinite(meta.focusSeconds) ? Math.max(0, meta.focusSeconds) : 0;
       const ownerAuth = meta.ownerAuth ?? null;
@@ -244,30 +265,38 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
         lateNight: detectLateNight(),
         timer: { ...DEFAULT_TIMER },
       });
+      ambientEngine.setAtmosphere(atmosphere);
       // Back-fill growth records that may be missing for a cumulative focus count restored from backup.
-      if (focusSeconds > 0) awardFocusMilestones(0, focusSeconds);
+      if (focusSeconds > 0) {
+        const rewards = awardFocusMilestones(0, focusSeconds);
+        if (rewards.messages.length) get().toastMsg(rewards.messages[rewards.messages.length - 1]);
+      }
     })();
     try {
       await initPromise;
     } catch (err) {
       console.warn('[room] init failed, continuing with an empty room', err);
       initPromise = null;
+      atmosphereChosen = false;
       set({
         hydrated: true,
         storageWarning: '读取本地数据时出了问题，这间房暂时以空房间打开。',
         atmosphere: systemDefaultAtmosphere(),
         lateNight: detectLateNight(),
       });
+      ambientEngine.setAtmosphere(get().atmosphere);
     }
   },
 
   setAtmos: (mode) => {
     if (!(ATMOSPHERES as readonly string[]).includes(mode)) return;
     const s = get();
+    atmosphereChosen = true;
     const next: Partial<RoomStore> = { atmosphere: mode };
     // Night mode is "top lights off, only the desk lamp" — make sure the lamp is on so it never goes pitch black.
     if (mode === 'night') next.lampOn = true;
     set(next);
+    if (s.atmosphere !== mode) ambientEngine.setAtmosphere(mode);
     persistMeta(get());
     if (s.atmosphere !== mode) {
       /* the visual scene reacts through useRoomStore subscriptions */
@@ -352,6 +381,10 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
     }
     const now = Date.now();
     const existing = id ? s.notes.find((n) => n.id === id) : undefined;
+    if (!existing && s.notes.length >= BACKUP_LIMITS.notes) {
+      s.toastMsg('手记已经写满 500 篇了，先收藏成备份，再删去一些旧页吧。');
+      return null;
+    }
     const note: Note = existing
       ? { ...existing, title, content, mood: input.mood, visibility: input.visibility, updatedAt: now }
       : {
@@ -384,6 +417,9 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
     const content = input.content.trim();
     if (!title) return { ok: false, error: '给这枚胶囊起个名字吧。' };
     if (!content) return { ok: false, error: '写一点想留给未来自己的话吧。' };
+    if (s.capsules.length >= BACKUP_LIMITS.capsules) {
+      return { ok: false, error: '抽屉已经放满 200 枚胶囊了，先拆开或删去几枚再封存吧。' };
+    }
     if (title.length > BACKUP_LIMITS.title || content.length > BACKUP_LIMITS.capsuleContent) {
       return { ok: false, error: '内容太长了，精简一下再封存吧。' };
     }
@@ -411,6 +447,16 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
     set({ capsules: [capsule, ...s.capsules] });
     void dbPutCapsule(capsule).catch((err) => console.warn('[room] capsule save failed', err));
     return { ok: true };
+  },
+
+  revealCapsule: (id) => {
+    const s = get();
+    if (!s.ownerUnlocked) return;
+    const target = s.capsules.find((c) => c.id === id);
+    if (!target || target.openedAt || Date.now() < target.unlockAt) return;
+    const next: Capsule = { ...target, openedAt: Date.now() };
+    set({ capsules: s.capsules.map((c) => (c.id === id ? next : c)) });
+    void dbPutCapsule(next).catch((err) => console.warn('[room] capsule reveal save failed', err));
   },
 
   deleteCapsule: (id) => {
@@ -516,20 +562,22 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
       notes: s.notes.map((n) => ({ ...n })),
       capsules: s.capsules.map((c) => ({ ...c })),
       milestones: s.milestones.map((m) => ({ ...m })),
-      meta: metaFromState(s),
+      meta: metaFromState(s, true),
     };
   },
 
   importBackup: async (raw) => {
+    const current = get();
+    if (!current.ownerUnlocked) return { ok: false, error: '请先解锁主人模式，再导入备份。' };
     const parsed = parseBackup(raw);
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const backup = parsed.value;
-    const current = get();
     const sameAuth =
       !!backup.meta.ownerAuth && !!current.ownerAuth &&
       backup.meta.ownerAuth.hash === current.ownerAuth.hash && backup.meta.ownerAuth.salt === current.ownerAuth.salt;
     const replaced = await replaceAll(backup);
     const atmosphere = backup.meta.atmosphere ?? current.atmosphere;
+    if (backup.meta.atmosphere) atmosphereChosen = true;
     const mix = backup.meta.mixer ? mergeMixer(backup.meta.mixer) : current.mix;
     const focusSeconds = backup.meta.focusSeconds ?? 0;
     set({
@@ -550,7 +598,10 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
       lampOn: true,
       storageWarning: replaced ? null : '当前环境无法写入 IndexedDB，导入的内容只保留在内存里。',
     });
-    if (focusSeconds > 0) awardFocusMilestones(0, focusSeconds);
+    if (focusSeconds > 0) {
+      const rewards = awardFocusMilestones(0, focusSeconds);
+      if (rewards.messages.length) get().toastMsg(rewards.messages[rewards.messages.length - 1]);
+    }
     return { ok: true };
   },
 
@@ -599,6 +650,7 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
       const used = Math.min(deltaSec, remaining);
       const nextFocus = s.focusSeconds + used;
       const elapsed = t.elapsedSec + deltaSec;
+      const rewards = awardFocusMilestones(s.focusSeconds, nextFocus);
       if (elapsed >= t.durationSec - 1e-6) {
         set({
           timer: { ...t, elapsedSec: t.durationSec, running: false },
@@ -614,22 +666,39 @@ export const useRoomStore = create<RoomStore>()((set, get) => ({
         get().toastMsg('一轮专注完成了。起身伸个懒腰，喝口水吧。');
       } else {
         set({ timer: { ...t, elapsedSec: elapsed }, focusSeconds: nextFocus });
-        if (Date.now() - lastMetaSave > 4000) persistMeta(get());
+        if (Date.now() - lastMetaSave > 1000) persistMeta(get());
+        if (rewards.messages.length) {
+          try {
+            ambientEngine.playChime();
+          } catch {
+            /* audio is optional */
+          }
+          get().toastMsg(rewards.messages[rewards.messages.length - 1]);
+        }
       }
-      awardFocusMilestones(s.focusSeconds, nextFocus);
     } else {
       const nextFocus = s.focusSeconds + deltaSec;
       set({ timer: { ...t, elapsedSec: t.elapsedSec + deltaSec, running: true }, focusSeconds: nextFocus });
-      if (Date.now() - lastMetaSave > 4000) persistMeta(get());
-      awardFocusMilestones(s.focusSeconds, nextFocus);
+      if (Date.now() - lastMetaSave > 1000) persistMeta(get());
+      const rewards = awardFocusMilestones(s.focusSeconds, nextFocus);
+      if (rewards.messages.length) {
+        try {
+          ambientEngine.playChime();
+        } catch {
+          /* audio is optional */
+        }
+        get().toastMsg(rewards.messages[rewards.messages.length - 1]);
+      }
     }
   },
 
   /* ---------------- scene / debug ---------------- */
 
   setModelReady: (source, debug) => {
-    set({ debug: { source, ...debug }, modelSource: source, sceneEpoch: get().sceneEpoch + 1 });
+    set({ debug: { source, ...debug }, modelSource: source, stageError: null, sceneEpoch: get().sceneEpoch + 1 });
   },
+
+  setStageError: (message) => set({ stageError: message }),
 
   bumpSceneEpoch: () => set({ sceneEpoch: get().sceneEpoch + 1 }),
 }));
@@ -639,3 +708,13 @@ export const selectPlantStage = (s: RoomStore): 1 | 2 | 3 => plantStageFor(s.foc
 export const selectIsOwner = (s: RoomStore): boolean => s.ownerUnlocked;
 export const selectPublicNotes = (s: RoomStore): Note[] => s.notes.filter((n) => n.visibility === 'public');
 export const selectVisibleNotes = (s: RoomStore): Note[] => (s.ownerUnlocked ? s.notes : s.notes.filter((n) => n.visibility === 'public'));
+
+/** Flush cumulative focus progress immediately (visibility change / page hide / unmount). */
+export function flushRoomMeta(): void {
+  const s = useRoomStore.getState();
+  if (s.hydrated) persistMeta(s);
+}
+
+setStorageFailureHandler((message) => {
+  if (useRoomStore.getState().hydrated) useRoomStore.setState({ storageWarning: message });
+});

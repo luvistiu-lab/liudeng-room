@@ -94,8 +94,15 @@ export function prepareGlbScene(scene: THREE.Group): void {
 /**
  * Applies per-atmosphere emissive strength to the GLB's lights. Called after ceiling
  * materials have been cloned for fading, so it always sees the live materials.
+ * `blend` is 1 for an immediate snap (first frame) or a 0..1 per-frame interpolation
+ * factor for the 0.4s tungsten-warm easing used by the lamp and ceiling lights.
  */
-export function applyGlbAtmosphere(root: THREE.Object3D, atmosphere: Atmosphere, lampOn: boolean): void {
+export function applyGlbAtmosphere(
+  root: THREE.Object3D,
+  atmosphere: Atmosphere,
+  lampOn: boolean,
+  blend = 1,
+): void {
   const seen = new Set<THREE.Material>();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -119,7 +126,8 @@ export function applyGlbAtmosphere(root: THREE.Object3D, atmosphere: Atmosphere,
         }
       }
       if (target !== null && 'emissiveIntensity' in mat) {
-        mat.emissiveIntensity = target;
+        mat.emissiveIntensity =
+          blend >= 1 ? target : mat.emissiveIntensity + (target - mat.emissiveIntensity) * Math.max(0, blend);
       }
     }
   });

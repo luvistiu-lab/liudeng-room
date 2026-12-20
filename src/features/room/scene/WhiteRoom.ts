@@ -351,8 +351,16 @@ export function createWhiteRoom(): THREE.Group {
   return root;
 }
 
-/** Update the emissive parts of the white model to match the active atmosphere and lamp state. */
-export function applyWhiteRoomAtmosphere(root: THREE.Object3D, atmosphere: Atmosphere, lampOn: boolean): void {
+/**
+ * Update the emissive parts of the white model to match the active atmosphere and lamp state.
+ * `blend` defaults to 1 (snap); RoomStage passes a per-frame factor for the 0.4s easing.
+ */
+export function applyWhiteRoomAtmosphere(
+  root: THREE.Object3D,
+  atmosphere: Atmosphere,
+  lampOn: boolean,
+  blend = 1,
+): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!(mesh as { isMesh?: boolean }).isMesh) return;
@@ -360,12 +368,16 @@ export function applyWhiteRoomAtmosphere(root: THREE.Object3D, atmosphere: Atmos
     for (const m of mats) {
       const node = m as THREE.MeshStandardMaterial;
       if (!node.userData) continue;
+      const ease = (target: number) => {
+        node.emissiveIntensity =
+          blend >= 1 ? target : node.emissiveIntensity + (target - node.emissiveIntensity) * Math.max(0, blend);
+      };
       if (node.userData.__fallbackLampShade) {
-        node.emissiveIntensity = lampOn ? (atmosphere === 'night' ? 2.9 : atmosphere === 'rainy' ? 1.9 : 1.45) : 0.05;
+        ease(lampOn ? (atmosphere === 'night' ? 2.9 : atmosphere === 'rainy' ? 1.9 : 1.45) : 0.05);
       } else if (node.userData.__fallbackCeil) {
-        node.emissiveIntensity = atmosphere === 'night' ? 0.04 : atmosphere === 'rainy' ? 2.1 : 1.25;
+        ease(atmosphere === 'night' ? 0.04 : atmosphere === 'rainy' ? 2.1 : 1.25);
       } else if (node.userData.__fallbackStaticLamp) {
-        node.emissiveIntensity = atmosphere === 'night' ? 0.55 : atmosphere === 'rainy' ? 1.0 : 1.2;
+        ease(atmosphere === 'night' ? 0.55 : atmosphere === 'rainy' ? 1.0 : 1.2);
       }
     }
   });

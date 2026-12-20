@@ -75,7 +75,9 @@ async function toggleSoundscape(): Promise<void> {
   }
   const ok = await ambientEngine.start();
   if (ok) {
-    ambientEngine.setAllGains(useRoomStore.getState().mix);
+    const latest = useRoomStore.getState();
+    ambientEngine.setAtmosphere(latest.atmosphere);
+    ambientEngine.setAllGains(latest.mix);
     st.setAudioEnabled(true);
     st.toastMsg('屋里的声音打开了。雨、风和夜都很轻，不会盖过你的呼吸。');
   } else {
@@ -113,6 +115,10 @@ function MixerPopover({ onClose }: { onClose: () => void }) {
     ? '当前浏览器不支持 Web Audio'
     : audioEnabled && snapshot.status === 'running'
       ? '正在轻声播放 · 可随时单独调节'
+      : audioEnabled && snapshot.status === 'unsupported'
+        ? '声音未能启动 · 关掉总开关再试一次'
+        : audioEnabled && snapshot.status === 'suspended'
+          ? '已被系统暂停 · 轻点页面任意处继续'
       : audioEnabled
         ? '已开启 · 轻点页面任意处让浏览器放行'
         : '已静音 · 打开总开关，听听屋子里的动静';
@@ -128,7 +134,7 @@ function MixerPopover({ onClose }: { onClose: () => void }) {
           <CloseIcon size={16} />
         </button>
       </div>
-      <p className="hud-card__desc">四轨声音都由浏览器现场合成——不下载音频，也不需要联网。把某个滑块拉到 0，就只留下你喜欢的那一层。</p>
+      <p className="hud-card__desc">四轨声音都由浏览器现场合成——不下载音频，也不需要联网。第一次需要你点一下开声，之后浏览器才会放行；把某个滑块拉到 0，就只留下你喜欢的那一层。</p>
 
       <div className="mixer-master">
         <div className="mixer-master__copy">
@@ -288,6 +294,8 @@ function FocusPopover({ onClose }: { onClose: () => void }) {
 export function RoomHud({ popover, onPopover }: { popover: HudPopover; onPopover: (p: HudPopover) => void }) {
   const timer = useRoomStore((s) => s.timer);
   const audioEnabled = useRoomStore((s) => s.audioEnabled);
+  const audioSnapshot = useSyncExternalStore(ambientEngine.subscribe, ambientEngine.getSnapshot, ambientEngine.getSnapshot);
+  const audible = audioEnabled && audioSnapshot.status === 'running';
   const remaining = timer.mode === 'pomodoro' ? Math.max(0, timer.durationSec - timer.elapsedSec) : timer.elapsedSec;
   const displaySec = timer.mode === 'pomodoro' ? remaining : timer.elapsedSec;
   const progress = timer.mode === 'pomodoro' ? Math.min(1, timer.elapsedSec / Math.max(1, timer.durationSec)) : (timer.elapsedSec % 60) / 60;
@@ -310,7 +318,7 @@ export function RoomHud({ popover, onPopover }: { popover: HudPopover; onPopover
 
         <button
           type="button"
-          className={`hud-chip${audioEnabled ? ' is-active' : ''}${popover === 'sound' ? ' is-open' : ''}`}
+          className={`hud-chip${audioEnabled ? ' is-active' : ''}${audioEnabled && !audible ? ' is-waiting' : ''}${popover === 'sound' ? ' is-open' : ''}`}
           aria-expanded={popover === 'sound'}
           aria-haspopup="dialog"
           onClick={() => onPopover(popover === 'sound' ? null : 'sound')}
@@ -318,7 +326,7 @@ export function RoomHud({ popover, onPopover }: { popover: HudPopover; onPopover
           <SoundIcon size={18} />
           <span className="hud-chip__copy">
             <span className="hud-chip__label">声景</span>
-            <span className="hud-chip__state">{audioEnabled ? '轻声放着' : '静音中'}</span>
+            <span className="hud-chip__state">{audible ? '轻声放着' : audioEnabled ? '等待放行' : '静音中'}</span>
           </span>
         </button>
 

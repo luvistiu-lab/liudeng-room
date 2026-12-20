@@ -146,17 +146,94 @@ export function isVisibleChain(obj: THREE.Object3D, stopAt: THREE.Object3D): boo
 /* loading                                                              */
 /* ------------------------------------------------------------------ */
 
-export async function loadRoomModel(url: string, onProgress?: (fraction: number) => void): Promise<LoadedModelResult> {
+/** A local 2.5MB GLB should arrive in well under a second; a stalled request must not hang the veil forever. */
+const MODEL_FETCH_TIMEOUT_MS = 10_000;
+
+async function fetchModelBytes(
+  url: string,
+  onProgress: ((fraction: number) => void) | undefined,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<ArrayBuffer> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const forwardAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+  }
+  try {
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: controller.signal });
+    } catch (err) {
+      if (timedOut) throw new Error(`模型文件加载超过 ${Math.round(timeoutMs / 1000)} 秒仍未完成`);
+      if (signal?.aborted) throw new DOMException('模型加载已取消', 'AbortError');
+      throw new Error(`模型文件下载失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!response.ok) throw new Error(`模型文件请求失败（HTTP ${response.status}）`);
+    const headerTotal = Number(response.headers.get('content-length') ?? 0);
+    const total = Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : 2_533_898;
+    if (!response.body) {
+      const buffer = await response.arrayBuffer();
+      onProgress?.(0.9);
+      return buffer;
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        if (timedOut) throw new Error(`模型文件加载超过 ${Math.round(timeoutMs / 1000)} 秒仍未完成`);
+        if (signal?.aborted) throw new DOMException('模型加载已取消', 'AbortError');
+        throw new Error(`模型文件读取中断：${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (chunk.done) break;
+      if (chunk.value) {
+        chunks.push(chunk.value);
+        loaded += chunk.value.byteLength;
+        onProgress?.(Math.min(0.92, Math.max(0.04, loaded / total)));
+      }
+    }
+    const merged = new Uint8Array(loaded);
+    let offset = 0;
+    for (const part of chunks) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    return merged.buffer as ArrayBuffer;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+export async function loadRoomModel(
+  url: string,
+  onProgress?: (fraction: number) => void,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<LoadedModelResult> {
   const loader = new GLTFLoader();
   const draco = new DRACOLoader();
   draco.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
   loader.setDRACOLoader(draco);
   try {
-    const gltf = await loader.loadAsync(url, (ev: ProgressEvent) => {
-      if (!onProgress) return;
-      const total = ev.total && ev.total > 0 ? ev.total : 2_533_898;
-      onProgress(Math.min(0.96, Math.max(0.04, ev.loaded / total)));
-    });
+    const buffer = await fetchModelBytes(url, onProgress, options?.signal, options?.timeoutMs ?? MODEL_FETCH_TIMEOUT_MS);
+    let gltf;
+    try {
+      // `url` is usually relative ("/models/dorm.glb"), so resolve it against the page first.
+      const absoluteUrl = new URL(url, window.location.href);
+      gltf = await loader.parseAsync(buffer, new URL('.', absoluteUrl).href);
+    } catch (err) {
+      throw new Error(`模型文件解析失败：${err instanceof Error ? err.message : String(err)}`);
+    }
     onProgress?.(1);
     const scene = gltf.scene;
     scene.name = scene.name || 'DormScene';

@@ -139,7 +139,7 @@ function NotebookPanel({ onClose, onOpenPanel }: { onClose: () => void; onOpenPa
   };
 
   return (
-    <aside className="side-panel side-panel--notes" role="dialog" aria-label="桌上的手记">
+      <aside className="side-panel side-panel--notes" role="dialog" aria-modal="true" aria-label="桌上的手记" tabIndex={-1}>
       <PanelTop label="手记" onClose={onClose} />
       <div className="panel-scroll">
         <header className="panel-head">
@@ -410,6 +410,7 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
   const capsules = useRoomStore((s) => s.capsules);
   const owner = useRoomStore((s) => s.ownerUnlocked);
   const addCapsule = useRoomStore((s) => s.addCapsule);
+  const revealCapsule = useRoomStore((s) => s.revealCapsule);
   const deleteCapsule = useRoomStore((s) => s.deleteCapsule);
 
   const [now, setNow] = useState(() => Date.now());
@@ -420,7 +421,6 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -516,7 +516,7 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <aside className="side-panel side-panel--capsules" role="dialog" aria-label="时间胶囊抽屉">
+      <aside className="side-panel side-panel--capsules" role="dialog" aria-modal="true" aria-label="时间胶囊抽屉" tabIndex={-1}>
       <PanelTop label="时间胶囊" onClose={onClose} />
       <div className="panel-scroll">
         <header className="panel-head">
@@ -678,7 +678,7 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
 
           {sorted.map((capsule) => {
             const locked = now < capsule.unlockAt;
-            const revealed = !locked && !!opened[capsule.id];
+            const revealed = !locked && typeof capsule.openedAt === 'number' && capsule.openedAt > 0;
             const deleteControl = (label: string) =>
               pendingDeleteId === capsule.id ? (
                 <span className="confirm-inline">
@@ -747,7 +747,7 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       className="btn btn--primary btn--small"
-                      onClick={() => setOpened((prev) => ({ ...prev, [capsule.id]: true }))}
+                      onClick={() => revealCapsule(capsule.id)}
                     >
                       <UnlockIcon size={15} />
                       拆开封蜡，读一读
@@ -772,7 +772,7 @@ function CapsulePanel({ onClose }: { onClose: () => void }) {
                   <span className="capsule-sealed__eyebrow">OPENED · 启封</span>
                   <h3>{capsule.title}</h3>
                   <p>
-                    封存于 {formatDate(capsule.createdAt)} · 启封于 {formatDateTime(now)}
+                    封存于 {formatDate(capsule.createdAt)} · 启封于 {formatDateTime(capsule.openedAt ?? now)}
                   </p>
                 </header>
                 <div className="capsule-letter__body">
@@ -892,7 +892,7 @@ function BookshelfPanel({ onClose, onOpenPanel }: { onClose: () => void; onOpenP
     );
 
   return (
-    <aside className="side-panel side-panel--shelf" role="dialog" aria-label="书架与成长记录">
+      <aside className="side-panel side-panel--shelf" role="dialog" aria-modal="true" aria-label="书架与成长记录" tabIndex={-1}>
       <PanelTop label="书架与成长" onClose={onClose} />
       <div className="panel-scroll">
         <header className="panel-head">
@@ -1279,7 +1279,7 @@ function OwnerPanel({ onClose, onOpenPanel }: { onClose: () => void; onOpenPanel
   if (mode === 'menu') {
     const sealedCount = capsules.filter((c) => c.unlockAt > Date.now()).length;
     return (
-      <aside className="side-panel side-panel--owner" role="dialog" aria-label="主人菜单">
+      <aside className="side-panel side-panel--owner" role="dialog" aria-modal="true" aria-label="主人菜单" tabIndex={-1}>
         <PanelTop label="主人菜单" onClose={onClose} />
         <div className="panel-scroll">
           <header className="panel-head">
@@ -1425,7 +1425,7 @@ function OwnerPanel({ onClose, onOpenPanel }: { onClose: () => void; onOpenPanel
 
   const isSetup = mode === 'setup';
   return (
-    <aside className="side-panel side-panel--gate" role="dialog" aria-label={isSetup ? '设置主人口令' : '解锁主人模式'}>
+      <aside className="side-panel side-panel--gate" role="dialog" aria-modal="true" aria-label={isSetup ? '设置主人口令' : '解锁主人模式'} tabIndex={-1}>
       <PanelTop label={isSetup ? '设置主人口令' : '解锁主人模式'} onClose={onClose} />
       <div className="panel-scroll">
         <header className="panel-head">
@@ -1533,7 +1533,7 @@ function OwnerPanel({ onClose, onOpenPanel }: { onClose: () => void; onOpenPanel
 
 function HelpPanel({ onClose }: { onClose: () => void }) {
   return (
-    <aside className="side-panel side-panel--help" role="dialog" aria-label="四号房使用说明">
+      <aside className="side-panel side-panel--help" role="dialog" aria-modal="true" aria-label="四号房使用说明" tabIndex={-1}>
       <PanelTop label="使用说明" onClose={onClose} />
       <div className="panel-scroll">
         <header className="panel-head">

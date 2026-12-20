@@ -42,11 +42,157 @@ interface ShotPose {
 }
 
 const SHOTS: Record<ShotId, ShotPose> = {
-  overview: { pos: [5.0, 4.55, 3.55], target: [0, 0.72, -2.98], fov: 36 },
-  desk: { pos: [-0.42, 1.72, -0.58], target: [1.16, 0.9, -2.1], fov: 42 },
+  overview: { pos: [3.55, 4.35, 3.25], target: [0.0, 0.72, -2.9], fov: 40 },
+  desk: { pos: [-0.42, 1.5, -2.03], target: [1.12, 0.9, -2.03], fov: 46 },
   corridor: { pos: [0.03, 1.5, -0.38], target: [-0.02, 1.12, -5.62], fov: 52 },
-  top: { pos: [0.02, 10.4, -1.9], target: [0, 0.0, -3.18], fov: 38 },
+  top: { pos: [0, 15.2, -2.78], target: [0, 0.0, -2.88], fov: 37 },
 };
+
+/* -------------------------------------------------------------------------- */
+/* floating label layout (screen space, layer-local pixels)                    */
+/* -------------------------------------------------------------------------- */
+
+interface Box {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+interface RawAnchorPoint {
+  key: InteractiveKey;
+  x: number;
+  y: number;
+}
+
+interface LabelSpot {
+  key: InteractiveKey;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+}
+
+interface LabelLayoutConfig {
+  /** breathing room kept between two floating pills */
+  gap: number;
+  /** breathing room kept between a pill and any HUD piece */
+  uiGap: number;
+  /** radius around every pin that no *other* pill may cover */
+  keyPad: number;
+  /** inner viewport inset */
+  edge: number;
+}
+
+const LABEL_LAYOUT: Record<'normal' | 'compact' | 'tight', LabelLayoutConfig> = {
+  normal: { gap: 8, uiGap: 8, keyPad: 7, edge: 6 },
+  compact: { gap: 5, uiGap: 6, keyPad: 5, edge: 5 },
+  tight: { gap: 1, uiGap: 3, keyPad: 0, edge: 2 },
+};
+
+/** Most important / most constrained pills claim their natural spot first. */
+const LABEL_PRIORITY: InteractiveKey[] = ['Notebook', 'Drawer', 'Plant', 'Lamp', 'Bookshelf', 'Window'];
+
+/** HUD pieces owned by other components; read live so the layout also dodges toasts/capsules. */
+const LABEL_UI_AVOID = [
+  '.room-caption',
+  '.room-top-actions',
+  '.camera-bar',
+  '.room-quick',
+  '.room-hud-layer',
+  '.capsule-entry-wrap',
+  '.toast',
+  '.stage-fallback-note',
+];
+
+/**
+ * Candidate centre offsets, nearest first, with a small preference for lifting a label up
+ * (and sideways) before pushing it down. 4px steps keep shifts visually smooth while the
+ * first valid candidate guarantees the minimum displacement from the true anchor position.
+ */
+const LABEL_SHIFT_OFFSETS: { dx: number; dy: number }[] = (() => {
+  const step = 4;
+  const radius = 420;
+  const list: { dx: number; dy: number; cost: number }[] = [];
+  for (let dy = -radius; dy <= radius; dy += step) {
+    for (let dx = -radius; dx <= radius; dx += step) {
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius) continue;
+      list.push({ dx, dy, cost: dist + (dy > 0 ? 5 : 0) + Math.abs(dx) * 0.015 });
+    }
+  }
+  list.sort((a, b) => a.cost - b.cost || a.dy - b.dy || a.dx - b.dx || a.dx - b.dx);
+  return list.map(({ dx, dy }) => ({ dx, dy }));
+})();
+
+function boxesOverlapGap(a: Box, b: Box, gap: number): boolean {
+  return a.x1 < b.x2 + gap && a.x2 > b.x1 - gap && a.y1 < b.y2 + gap && a.y2 > b.y1 - gap;
+}
+
+function boxHitsPoint(box: Box, px: number, py: number, pad: number): boolean {
+  if (pad <= 0) return false;
+  const nx = Math.max(box.x1, Math.min(px, box.x2));
+  const ny = Math.max(box.y1, Math.min(py, box.y2));
+  const dx = nx - px;
+  const dy = ny - py;
+  return dx * dx + dy * dy < pad * pad;
+}
+
+/**
+ * Greedy, deterministic screen-space collision avoidance.
+ * Each visible pill starts at its projected anchor; when that spot collides with an already
+ * placed pill, HUD rect, the night note, the viewport edge or another object's pin, the
+ * closest free candidate from LABEL_SHIFT_OFFSETS is taken instead. Returns null when even
+ * the widest search cannot seat every pill in the given style.
+ */
+function layoutLabels(
+  raw: RawAnchorPoint[],
+  sizes: Map<InteractiveKey, { w: number; h: number }>,
+  w: number,
+  h: number,
+  ui: Box[],
+  note: Box | null,
+  cfg: LabelLayoutConfig,
+): Map<InteractiveKey, LabelSpot> | null {
+  const placed = new Map<InteractiveKey, LabelSpot>();
+  const placedBoxes: Box[] = [];
+  const byKey = new Map(raw.map((r) => [r.key, r]));
+  for (const key of LABEL_PRIORITY) {
+    const anchor = byKey.get(key);
+    const size = sizes.get(key);
+    if (!anchor || !size) continue;
+    let found: LabelSpot | null = null;
+    for (const off of LABEL_SHIFT_OFFSETS) {
+      const cx = anchor.x + off.dx;
+      const cy = anchor.y + off.dy;
+      const box: Box = { x1: cx - size.w / 2, y1: cy - size.h / 2, x2: cx + size.w / 2, y2: cy + size.h / 2 };
+      if (box.x1 < cfg.edge || box.y1 < cfg.edge || box.x2 > w - cfg.edge || box.y2 > h - cfg.edge) continue;
+      let bad = false;
+      for (const p of placedBoxes) {
+        if (boxesOverlapGap(box, p, cfg.gap)) { bad = true; break; }
+      }
+      if (!bad) {
+        for (const u of ui) {
+          if (boxesOverlapGap(box, u, cfg.uiGap)) { bad = true; break; }
+        }
+      }
+      if (!bad && note && boxesOverlapGap(box, note, cfg.gap)) bad = true;
+      if (!bad && cfg.keyPad > 0) {
+        for (const other of raw) {
+          if (other.key === key) continue;
+          if (boxHitsPoint(box, other.x, other.y, cfg.keyPad)) { bad = true; break; }
+        }
+      }
+      if (bad) continue;
+      found = { key, cx, cy, w: size.w, h: size.h };
+      break;
+    }
+    if (!found) return null;
+    placed.set(key, found);
+    placedBoxes.push({ x1: found.cx - found.w / 2, y1: found.cy - found.h / 2, x2: found.cx + found.w / 2, y2: found.cy + found.h / 2 });
+  }
+  return placed;
+}
 
 interface AtmoDef {
   bg: number;
@@ -155,8 +301,19 @@ export class RoomStage {
 
   private readonly bound = new Map<InteractiveKey, THREE.Object3D>();
   private readonly hitMeshes: THREE.Mesh[] = [];
+  /** Entry wardrobes that sit in front of the south-facing overview camera. */
+  private readonly entryWardrobes: THREE.Object3D[] = [];
+  private readonly overviewPos = new THREE.Vector3(...SHOTS.overview.pos);
+  private readonly overviewTarget = new THREE.Vector3(...SHOTS.overview.target);
   private readonly labels = new Map<InteractiveKey, HTMLButtonElement>();
+  private readonly labelCaptions = new Map<InteractiveKey, HTMLElement>();
+  private readonly leaders = new Map<InteractiveKey, { line: SVGLineElement; dot: SVGCircleElement }>();
+  private leaderSvg: SVGSVGElement | null = null;
+  private labelCompact = false;
+  private compactSticky = false;
+  private readonly tipAlign = new Map<InteractiveKey, string>();
   private nightNote: HTMLDivElement | null = null;
+  private noteCompact = false;
   private readonly labelAbort = new AbortController();
 
   private readonly drawerObj: THREE.Object3D | null;
@@ -188,8 +345,11 @@ export class RoomStage {
   private readonly ndc = new THREE.Vector2();
 
   private raf: number | null = null;
+  private stillRaf: number | null = null;
   private lastTime = 0;
   private destroyed = false;
+  private readonly motionQuery: MediaQueryList = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private reduceMotion = false;
 
   private pointerDown = false;
   private dragging = false;
@@ -247,6 +407,13 @@ export class RoomStage {
     this.scene.add(this.root);
     this.root.updateMatrixWorld(true);
     this.cutaway = new CutawayController(collectCutawayTargets(this.root));
+    // The GLB nodes are flat (Ward_E_Carcass, Ward_E_DoorN_Frame, ...), while the procedural
+    // fallback groups them under Fall_Ward_E / Fall_Ward_W, so collect by name prefix.
+    for (const prefix of ['Ward_E', 'Ward_W', 'Fall_Ward_E', 'Fall_Ward_W']) {
+      this.root.traverse((child) => {
+        if (child.name === prefix || child.name.startsWith(`${prefix}_`)) this.entryWardrobes.push(child);
+      });
+    }
     bindInteractiveNodes(this.root);
     for (const key of INTERACTIVE_KEYS) {
       const objName = INTERACTIVE_NAMES[key];
@@ -415,7 +582,9 @@ export class RoomStage {
 
     this.unsubscribe = useRoomStore.subscribe((state, prev) => {
       if (state.atmosphere !== prev.atmosphere || state.lampOn !== prev.lampOn) {
-        this.applyMaterials(state.atmosphere, state.lampOn);
+        // Ease emissive materials inside the render loop. Reduced-motion keeps
+        // its single still frame, so snap there instead of waiting for a loop.
+        if (this.reduceMotion) this.applyMaterials(state.atmosphere, state.lampOn);
       }
       if (state.shotNonce !== prev.shotNonce) {
         this.setShotGoal(state.shot);
@@ -426,6 +595,7 @@ export class RoomStage {
       if (state.drawerOpen !== prev.drawerOpen) {
         ambientEngine.playDrawer();
       }
+      if (this.reduceMotion) this.scheduleStillRender();
     });
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -442,8 +612,64 @@ export class RoomStage {
     this.canvas.addEventListener('wheel', this.onWheel, { signal, passive: false });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
 
+    // Reduced motion: no ambient rAF loop, no camera/drawer/light easing. The scene is drawn
+    // once and then only when the user interacts, the viewport resizes or state changes.
+    this.reduceMotion = this.motionQuery.matches;
+    this.motionQuery.addEventListener('change', this.onMotionPreference);
+    document.addEventListener('click', this.scheduleStillRender, { signal, capture: true, passive: true });
+    document.addEventListener('focusin', this.scheduleStillRender, { signal, capture: true, passive: true });
     this.lastTime = performance.now();
-    this.raf = requestAnimationFrame(this.frame);
+    if (this.reduceMotion) this.drawStill();
+    else this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /* ================================================================== */
+  /* reduced motion                                                      */
+  /* ================================================================== */
+
+  private onMotionPreference = (event: MediaQueryListEvent): void => {
+    if (this.destroyed || event.matches === this.reduceMotion) return;
+    this.reduceMotion = event.matches;
+    if (this.reduceMotion) {
+      if (this.raf !== null) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+      }
+      this.drawStill();
+    } else {
+      if (this.stillRaf !== null) {
+        cancelAnimationFrame(this.stillRaf);
+        this.stillRaf = null;
+      }
+      this.lastTime = performance.now();
+      if (this.raf === null) this.raf = requestAnimationFrame(this.frame);
+    }
+  };
+
+  private scheduleStillRender = (): void => {
+    if (!this.reduceMotion || this.destroyed || this.stillRaf !== null) return;
+    this.stillRaf = requestAnimationFrame(() => {
+      this.stillRaf = null;
+      if (!this.reduceMotion || this.destroyed) return;
+      this.drawStill();
+    });
+  };
+
+  /** One fully settled frame: every animated value is evaluated at its destination. */
+  private drawStill(): void {
+    if (this.destroyed) return;
+    const snap = 10;
+    this.updateCamera(snap);
+    this.cutaway.snap(this.camera.position);
+    this.updateAtmosphere(snap);
+    this.updateDrawer(snap);
+    this.root.updateMatrixWorld(true);
+    this.updateWindowFx(snap);
+    this.updatePlant(snap, 0);
+    this.updateMilestones(0);
+    this.updateHoverGlow(snap);
+    this.updateLabels();
+    this.renderer.render(this.scene, this.camera);
   }
 
   /* ================================================================== */
@@ -495,6 +721,14 @@ export class RoomStage {
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(baseRad / 2) * narrow));
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+
+    // Camera-aware furniture cutaway: the two entry wardrobes stand right in the foreground of
+    // the south-facing overview pose and hide the desk zone. They are only tucked away while the
+    // untouched overview shot is active; orbiting, zooming or any other shot brings them back.
+    const overviewPinned =
+      this.desiredPos.distanceToSquared(this.overviewPos) < 1e-4 &&
+      this.desiredTarget.distanceToSquared(this.overviewTarget) < 1e-4;
+    for (const wardrobe of this.entryWardrobes) wardrobe.visible = !overviewPinned;
   }
 
   private resize() {
@@ -504,6 +738,7 @@ export class RoomStage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.scheduleStillRender();
   }
 
   /* ================================================================== */
@@ -575,6 +810,7 @@ export class RoomStage {
           this.canvas.style.cursor = 'grabbing';
         }
         this.orbitBy(dx, dy);
+        this.scheduleStillRender();
       }
     } else {
       this.updatePointerHover(e);
@@ -622,6 +858,7 @@ export class RoomStage {
     e.preventDefault();
     if (this.pointerDown) return;
     this.zoomBy(e.deltaY);
+    this.scheduleStillRender();
   };
 
   /* ================================================================== */
@@ -697,6 +934,15 @@ export class RoomStage {
 
   private buildLabels() {
     const signal = this.labelAbort.signal;
+    // A single decorative SVG under the buttons draws a short dotted leader from a shifted
+    // pill back to the real object pin. Inline styles keep this independent from room.css.
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.style.cssText =
+      'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0;';
+    this.labelLayer.appendChild(svg);
+    this.leaderSvg = svg;
     for (const key of INTERACTIVE_KEYS) {
       const hint = INTERACTIVE_HINT[key];
       const btn = document.createElement('button');
@@ -713,6 +959,27 @@ export class RoomStage {
       strong.textContent = hint.title;
       const em = document.createElement('em');
       em.textContent = hint.caption;
+      // Floating tooltip that never changes the button's box (so hover cannot re-trigger
+      // collision avoidance). Visibility still follows the room.css rules on .room-anchor__tip em.
+      em.style.position = 'absolute';
+      em.style.top = 'calc(100% + 7px)';
+      em.style.bottom = 'auto';
+      em.style.left = '50%';
+      em.style.right = 'auto';
+      em.style.transform = 'translateX(-50%)';
+      em.style.padding = '3px 9px';
+      em.style.borderRadius = '999px';
+      em.style.background = 'rgba(43,35,28,0.94)';
+      em.style.color = '#fff7e8';
+      em.style.fontSize = '10.5px';
+      em.style.fontWeight = '400';
+      em.style.lineHeight = '1.5';
+      em.style.letterSpacing = '0.02em';
+      em.style.whiteSpace = 'nowrap';
+      em.style.opacity = '1';
+      em.style.pointerEvents = 'none';
+      em.style.boxShadow = '0 8px 18px -10px rgba(20,16,10,0.6)';
+      em.style.zIndex = '6';
       tip.append(strong, em);
       btn.append(dot, tip);
       btn.hidden = true;
@@ -731,6 +998,25 @@ export class RoomStage {
       }, { signal });
       this.labelLayer.appendChild(btn);
       this.labels.set(key, btn);
+      this.labelCaptions.set(key, em);
+
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('data-leader', key);
+      line.setAttribute('stroke', 'rgba(168,112,54,0.62)');
+      line.setAttribute('stroke-width', '1.1');
+      line.setAttribute('stroke-linecap', 'round');
+      line.setAttribute('stroke-dasharray', '1.5 3.2');
+      line.style.display = 'none';
+      svg.appendChild(line);
+      const pin = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pin.setAttribute('data-leader-dot', key);
+      pin.setAttribute('r', '2.2');
+      pin.setAttribute('fill', '#d79a54');
+      pin.setAttribute('stroke', 'rgba(255,250,240,0.95)');
+      pin.setAttribute('stroke-width', '1');
+      pin.style.display = 'none';
+      svg.appendChild(pin);
+      this.leaders.set(key, { line, dot: pin });
     }
 
     // A small luminous paper note that only appears on the desk during the small hours.
@@ -747,68 +1033,316 @@ export class RoomStage {
     this.nightNote = note;
   }
 
-  private updateLabels(): void {
-    const w = this.labelLayer.clientWidth;
-    const h = this.labelLayer.clientHeight;
-    const hovered = useRoomStore.getState().hovered;
-    if (hovered !== this.appliedHover) {
-      this.appliedHover = hovered;
+  /** True while the requested camera still equals a named shot (i.e. the user has not orbited/zoomed away). */
+  private isShotGoal(shot: ShotId): boolean {
+    const goal = SHOTS[shot];
+    const posDx = this.desiredPos.x - goal.pos[0];
+    const posDy = this.desiredPos.y - goal.pos[1];
+    const posDz = this.desiredPos.z - goal.pos[2];
+    const tgtDx = this.desiredTarget.x - goal.target[0];
+    const tgtDy = this.desiredTarget.y - goal.target[1];
+    const tgtDz = this.desiredTarget.z - goal.target[2];
+    return (
+      posDx * posDx + posDy * posDy + posDz * posDz < 1e-4 &&
+      tgtDx * tgtDx + tgtDy * tgtDy + tgtDz * tgtDz < 1e-4 &&
+      Math.abs(this.desiredFov - goal.fov) < 1e-3
+    );
+  }
+
+  /** Compact pill styling (inline so it works for any viewport and does not depend on CSS edits). */
+  private applyLabelCompactStyle(on: boolean): void {
+    for (const [key, btn] of this.labels) {
+      btn.style.fontSize = on ? '9.5px' : '';
+      btn.style.lineHeight = on ? '1.35' : '';
+      btn.style.padding = on ? '3px 7px 3px 6px' : '';
+      btn.style.gap = on ? '4px' : '';
+      btn.style.letterSpacing = on ? '0.01em' : '';
+      btn.dataset.compact = on ? 'true' : '';
+      const dot = btn.querySelector<HTMLElement>('.room-anchor__dot');
+      if (dot) {
+        dot.style.width = on ? '4px' : '';
+        dot.style.height = on ? '4px' : '';
+        dot.style.boxShadow = on ? 'none' : '';
+      }
+      const em = this.labelCaptions.get(key);
+      if (em) em.style.fontSize = on ? '9.5px' : '10.5px';
+      // Widths may change with the style; captions are re-aligned from the cached signature.
+      this.tipAlign.delete(key);
     }
+  }
+
+  /**
+   * A pill-sized night note may sit at a candidate rectangle only when it stays inside the
+   * stage, keeps clear of every HUD rect, and does not bury any visible object pin.
+   */
+  private noteSpotAllowed(box: Box, ui: Box[], raw: RawAnchorPoint[], w: number, h: number): boolean {
+    const edge = 8;
+    if (box.x1 < edge || box.y1 < edge || box.x2 > w - edge || box.y2 > h - edge) return false;
+    for (const u of ui) {
+      if (boxesOverlapGap(box, u, 6)) return false;
+    }
+    for (const r of raw) {
+      if (boxHitsPoint(box, r.x, r.y, 10)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Park the late-night note in reliable dead space: bottom-right first, then bottom-left,
+   * then horizontally centred. Scanning upward from the bottom keeps it above the HUD.
+   */
+  private findNoteDock(nw: number, nh: number, ui: Box[], raw: RawAnchorPoint[], w: number, h: number): Box | null {
+    if (nw <= 0 || nh <= 0 || w <= nw + 16 || h <= nh + 16) return null;
+    // Right, left and centre are preferred; a fine x sweep then covers the free strips between
+    // the title card, camera bar and HUD on short landscape stages (e.g. 844x390, 667x375).
+    const xs = [w - nw - 16, 16, Math.round((w - nw) / 2)];
+    for (let x = Math.floor(w - nw - 16); x >= 8; x -= 4) xs.push(x);
+    for (let y = Math.round(h - nh - 16); y >= 8; y -= 4) {
+      for (const x of xs) {
+        const box: Box = { x1: x, y1: y, x2: x + nw, y2: y + nh };
+        if (this.noteSpotAllowed(box, ui, raw, w, h)) return box;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Short landscape stages have no room for the full-width note. Shrink it inline (font size,
+   * padding, row gap) so the docking search can seat it in a free strip; portrait and desktop
+   * keep the original stylesheet sizing untouched.
+   */
+  private applyNoteCompactStyle(on: boolean): void {
+    const el = this.nightNote;
+    if (!el) return;
+    el.style.maxWidth = on ? '172px' : '';
+    el.style.padding = on ? '8px 10px 8px 9px' : '';
+    el.style.gap = on ? '6px' : '';
+    const body = el.querySelector<HTMLElement>('.night-note__body');
+    if (body) {
+      body.style.fontSize = on ? '10.5px' : '';
+      body.style.lineHeight = on ? '1.6' : '';
+    }
+    const sign = el.querySelector<HTMLElement>('.night-note__sign');
+    if (sign) sign.style.fontSize = on ? '8.5px' : '';
+    const star = el.querySelector<HTMLElement>('.night-note__star');
+    if (star) star.style.fontSize = on ? '10px' : '';
+  }
+
+  private updateLabels(): void {
+    const layerRect = this.labelLayer.getBoundingClientRect();
+    const w = layerRect.width;
+    const h = layerRect.height;
+    const state = useRoomStore.getState();
+    const hovered = state.hovered;
+    if (hovered !== this.appliedHover) this.appliedHover = hovered;
+    const hideLeader = (key: InteractiveKey) => {
+      const leader = this.leaders.get(key);
+      if (!leader) return;
+      leader.line.style.display = 'none';
+      leader.dot.style.display = 'none';
+    };
+    if (w <= 0 || h <= 0) {
+      for (const btn of this.labels.values()) btn.hidden = true;
+      for (const key of this.leaders.keys()) hideLeader(key);
+      if (this.nightNote) this.nightNote.hidden = true;
+      return;
+    }
+
+    // Live HUD rectangles (owned by other components) in layer-local pixels.
+    const ui: Box[] = [];
+    for (const selector of LABEL_UI_AVOID) {
+      const nodes = document.querySelectorAll<HTMLElement>(selector);
+      for (const el of Array.from(nodes)) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        if (r.right <= layerRect.left || r.left >= layerRect.right || r.bottom <= layerRect.top || r.top >= layerRect.bottom) continue;
+        ui.push({
+          x1: r.left - layerRect.left,
+          y1: r.top - layerRect.top,
+          x2: r.right - layerRect.left,
+          y2: r.bottom - layerRect.top,
+        });
+      }
+    }
+
+    // 1) Project every bound object's pin. Visibility rules stay as before, but a slightly wider
+    // NDC window lets anchors near the frame edge be pulled fully inside by the layout pass.
+    const raw: RawAnchorPoint[] = [];
     for (const key of INTERACTIVE_KEYS) {
       const btn = this.labels.get(key);
       if (!btn) continue;
       const obj = this.bound.get(key);
-      if (!obj || w === 0 || h === 0) {
-        btn.hidden = true;
-        continue;
+      let visible = !!obj;
+      if (visible && key === 'Window' && this.cutaway.alphaOf('window') < 0.35) visible = false;
+      let x = 0;
+      let y = 0;
+      if (visible && obj) {
+        const anchor = INTERACTIVE_HINT[key].anchor;
+        this.tmpVec.set(anchor[0], anchor[1], anchor[2]);
+        obj.localToWorld(this.tmpVec);
+        this.tmpVec.project(this.camera);
+        if (this.tmpVec.z < -1 || this.tmpVec.z > 1 || Math.abs(this.tmpVec.x) > 1.22 || Math.abs(this.tmpVec.y) > 1.22) {
+          visible = false;
+        } else {
+          x = (this.tmpVec.x * 0.5 + 0.5) * w;
+          y = (-this.tmpVec.y * 0.5 + 0.5) * h;
+        }
       }
-      if (key === 'Window' && this.cutaway.alphaOf('window') < 0.35) {
+      if (!visible) {
         btn.hidden = true;
-        continue;
-      }
-      const anchor = INTERACTIVE_HINT[key].anchor;
-      this.tmpVec.set(anchor[0], anchor[1], anchor[2]);
-      obj.localToWorld(this.tmpVec);
-      this.tmpVec.project(this.camera);
-      if (this.tmpVec.z < -1 || this.tmpVec.z > 1 || Math.abs(this.tmpVec.x) > 1.12 || Math.abs(this.tmpVec.y) > 1.14) {
-        btn.hidden = true;
+        hideLeader(key);
         continue;
       }
       btn.hidden = false;
-      const x = (this.tmpVec.x * 0.5 + 0.5) * w;
-      const y = (-this.tmpVec.y * 0.5 + 0.5) * h;
-      btn.style.left = '0px';
-      btn.style.top = '0px';
-      btn.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      btn.classList.toggle('is-hovered', hovered === key);
-      btn.classList.toggle('is-lamp-on', key === 'Lamp' && useRoomStore.getState().lampOn);
+      raw.push({ key, x, y });
     }
 
+    // 2) Seat the late-night note first. Docked shots have no trustworthy desk context on screen,
+    // so the note goes to reserved dead space; the corridor/free view keeps it resting on the desk.
+    let note: Box | null = null;
     if (this.nightNote) {
-      const late = useRoomStore.getState().lateNight;
-      let visible = late && w > 0 && h > 0;
-      let nx = 0;
-      let ny = 0;
-      if (visible) {
-        // Rest just above the desk, to the left of the notebook's floating anchor.
-        this.tmpVec.set(0.68, 1.02, -2.26);
-        this.tmpVec.project(this.camera);
-        if (this.tmpVec.z < -1 || this.tmpVec.z > 1 || Math.abs(this.tmpVec.x) > 1 || Math.abs(this.tmpVec.y) > 1) {
-          visible = false;
+      const noteEl = this.nightNote;
+      if (!state.lateNight) {
+        noteEl.hidden = true;
+      } else {
+        const compactNote = w >= 560 && h < 440;
+        if (compactNote !== this.noteCompact) {
+          this.noteCompact = compactNote;
+          this.applyNoteCompactStyle(compactNote);
+        }
+        noteEl.hidden = false;
+        const nw = noteEl.offsetWidth;
+        const nh = noteEl.offsetHeight;
+        let spot: Box | null = null;
+        const docked = this.isShotGoal('overview') || this.isShotGoal('desk') || this.isShotGoal('top');
+        if (!docked && nw > 0 && nh > 0) {
+          this.tmpVec.set(0.68, 1.02, -2.26);
+          this.tmpVec.project(this.camera);
+          if (this.tmpVec.z > -1 && this.tmpVec.z < 1) {
+            const px = (this.tmpVec.x * 0.5 + 0.5) * w;
+            const py = (-this.tmpVec.y * 0.5 + 0.5) * h;
+            const left = Math.min(Math.max(px - nw / 2, 10), w - 10 - nw);
+            const top = Math.min(Math.max(py - nh, 10), h - 10 - nh);
+            const cand: Box = { x1: left, y1: top, x2: left + nw, y2: top + nh };
+            if (this.noteSpotAllowed(cand, ui, raw, w, h)) spot = cand;
+          }
+        }
+        if (!spot) spot = this.findNoteDock(nw, nh, ui, raw, w, h);
+        if (spot) {
+          note = spot;
+          noteEl.style.left = '0px';
+          noteEl.style.top = '0px';
+          // Top-left anchored box (the old build centred it with translate(-50%, -100%)).
+          noteEl.style.transform = `translate3d(${spot.x1.toFixed(1)}px, ${spot.y1.toFixed(1)}px, 0)`;
         } else {
-          nx = (this.tmpVec.x * 0.5 + 0.5) * w;
-          ny = (-this.tmpVec.y * 0.5 + 0.5) * h;
-          // Keep the card comfortably inside narrow viewports.
-          const half = Math.min(78, w * 0.3);
-          nx = Math.min(Math.max(nx, half + 8), w - half - 8);
-          ny = Math.min(Math.max(ny, 150), h - 110);
+          noteEl.hidden = true;
         }
       }
-      this.nightNote.hidden = !visible;
-      if (visible) {
-        this.nightNote.style.left = '0px';
-        this.nightNote.style.top = '0px';
-        this.nightNote.style.transform = `translate3d(${nx.toFixed(1)}px, ${ny.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    }
+
+    // 3) Collision-free label layout. Narrow stages use the compact pill from the start; a desktop
+    // stage that cannot fit the regular pills falls back to compact (then tight spacing) instead
+    // of hiding or stacking labels.
+    let compact = w < 560 || this.compactSticky;
+    if (compact !== this.labelCompact) {
+      this.labelCompact = compact;
+      this.applyLabelCompactStyle(compact);
+    }
+    const measure = (): Map<InteractiveKey, { w: number; h: number }> => {
+      const sizes = new Map<InteractiveKey, { w: number; h: number }>();
+      for (const a of raw) {
+        const btn = this.labels.get(a.key);
+        if (!btn) continue;
+        const r = btn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) sizes.set(a.key, { w: r.width, h: r.height });
+      }
+      return sizes;
+    };
+    let sizes = measure();
+    let layout: Map<InteractiveKey, LabelSpot> | null = null;
+    let compactNow = compact;
+    if (!compact) {
+      layout = layoutLabels(raw, sizes, w, h, ui, note, LABEL_LAYOUT.normal);
+      if (!layout) {
+        compact = true;
+        compactNow = true;
+        this.compactSticky = true;
+        this.labelCompact = true;
+        this.applyLabelCompactStyle(true);
+        sizes = measure();
+        layout = layoutLabels(raw, sizes, w, h, ui, note, LABEL_LAYOUT.compact);
+        if (!layout) layout = layoutLabels(raw, sizes, w, h, ui, note, LABEL_LAYOUT.tight);
+      }
+    } else {
+      layout = layoutLabels(raw, sizes, w, h, ui, note, LABEL_LAYOUT.compact);
+      if (!layout) layout = layoutLabels(raw, sizes, w, h, ui, note, LABEL_LAYOUT.tight);
+    }
+    if (!layout) {
+      // Pathological viewports (e.g. 320x360, where the title card, camera bar and HUD leave no
+      // free band for even one pill) cannot seat any label without covering owned UI. Show none
+      // rather than painting overlapping pills over the controls; the pins stay on the model and
+      // the layout returns on the next resize as soon as space exists.
+      layout = new Map();
+    }
+
+    // 4) Commit transforms, state classes, leader lines and tooltip alignment.
+    for (const a of raw) {
+      const btn = this.labels.get(a.key);
+      if (!btn) continue;
+      const spot = layout.get(a.key);
+      if (!spot) {
+        btn.hidden = true;
+        hideLeader(a.key);
+        continue;
+      }
+      btn.hidden = false;
+      const tx = spot.cx - spot.w / 2;
+      const ty = spot.cy - spot.h / 2;
+      btn.style.left = '0px';
+      btn.style.top = '0px';
+      btn.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
+      btn.dataset.raw = `${a.x.toFixed(1)},${a.y.toFixed(1)}`;
+      btn.dataset.shift = `${(spot.cx - a.x).toFixed(1)},${(spot.cy - a.y).toFixed(1)}`;
+      btn.dataset.compact = compactNow ? 'true' : '';
+      btn.classList.toggle('is-hovered', hovered === a.key);
+      btn.classList.toggle('is-lamp-on', a.key === 'Lamp' && state.lampOn);
+
+      const leader = this.leaders.get(a.key);
+      if (leader) {
+        const inside = a.x >= tx && a.x <= tx + spot.w && a.y >= ty && a.y <= ty + spot.h;
+        if (inside) {
+          // The pill still sits on its pin: no leader needed for the unshifted natural position.
+          leader.line.style.display = 'none';
+          leader.dot.style.display = 'none';
+        } else {
+          const ex = Math.max(tx, Math.min(a.x, tx + spot.w));
+          const ey = Math.max(ty, Math.min(a.y, ty + spot.h));
+          leader.line.setAttribute('x1', a.x.toFixed(1));
+          leader.line.setAttribute('y1', a.y.toFixed(1));
+          leader.line.setAttribute('x2', ex.toFixed(1));
+          leader.line.setAttribute('y2', ey.toFixed(1));
+          leader.line.style.display = 'inline';
+          leader.dot.setAttribute('cx', a.x.toFixed(1));
+          leader.dot.setAttribute('cy', a.y.toFixed(1));
+          leader.dot.style.display = 'inline';
+        }
+      }
+
+      const em = this.labelCaptions.get(a.key);
+      if (em) {
+        const below = ty + spot.h + 34 <= h;
+        const align = spot.cx < 100 ? 'start' : spot.cx > w - 100 ? 'end' : 'center';
+        const sig = `${below ? 'below' : 'above'}-${align}`;
+        if (this.tipAlign.get(a.key) !== sig) {
+          this.tipAlign.set(a.key, sig);
+          em.style.top = below ? 'calc(100% + 7px)' : 'auto';
+          em.style.bottom = below ? 'auto' : 'calc(100% + 7px)';
+          em.style.left = align === 'center' ? '50%' : align === 'start' ? '0' : 'auto';
+          em.style.right = align === 'end' ? '0' : 'auto';
+          em.style.transform = align === 'center' ? 'translateX(-50%)' : 'none';
+        }
       }
     }
   }
@@ -817,15 +1351,18 @@ export class RoomStage {
   /* atmosphere / materials                                              */
   /* ================================================================== */
 
-  private applyMaterials(atmosphere: Atmosphere, lampOn: boolean): void {
-    if (this.source === 'glb') applyGlbAtmosphere(this.root, atmosphere, lampOn);
-    else applyWhiteRoomAtmosphere(this.root, atmosphere, lampOn);
+  private applyMaterials(atmosphere: Atmosphere, lampOn: boolean, blend = 1): void {
+    if (this.source === 'glb') applyGlbAtmosphere(this.root, atmosphere, lampOn, blend);
+    else applyWhiteRoomAtmosphere(this.root, atmosphere, lampOn, blend);
   }
 
   private updateAtmosphere(dt: number): void {
     const s = useRoomStore.getState();
     const def = ATMO[s.atmosphere];
     const k = 1 - Math.exp(-2.6 * dt);
+    // Emissive materials share the same per-frame easing factor as lights,
+    // glow, background and exposure instead of snapping on the store update.
+    this.applyMaterials(s.atmosphere, s.lampOn, k);
     this.bgColor.lerp(this.tmpColor.setHex(def.bg), k);
     this.hemi.color.lerp(this.tmpColor.setHex(def.hemiSky), k);
     this.hemi.groundColor.lerp(this.tmpColor.setHex(def.hemiGround), k);
@@ -860,7 +1397,7 @@ export class RoomStage {
     const rainOpacity = 0.62 * this.rainAlpha * winVis;
     this.rainMat.opacity = rainOpacity;
     this.rain.visible = rainOpacity > 0.012;
-    if (this.rain.visible) {
+    if (this.rain.visible && !this.reduceMotion) {
       const arr = this.rainPositions;
       for (let i = 0; i < this.rainDrops.length; i++) {
         const d = this.rainDrops[i]!;
@@ -1102,6 +1639,12 @@ export class RoomStage {
   }
 
   private updateMilestones(now: number): void {
+    if (this.reduceMotion) {
+      for (const obj of this.milestoneObjs.values()) {
+        if (obj.scale.x !== 1) obj.scale.setScalar(1);
+      }
+      return;
+    }
     for (const obj of this.milestoneObjs.values()) {
       const born = (obj.userData.bornAt as number) ?? 0;
       const age = (now - born) / 1000;
@@ -1138,7 +1681,7 @@ export class RoomStage {
 
   private frame = (now: number) => {
     if (this.destroyed) return;
-    this.raf = requestAnimationFrame(this.frame);
+    if (!this.reduceMotion) this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     const elapsed = now / 1000;
@@ -1165,6 +1708,8 @@ export class RoomStage {
     if (this.destroyed) return;
     this.destroyed = true;
     if (this.raf !== null) cancelAnimationFrame(this.raf);
+    if (this.stillRaf !== null) cancelAnimationFrame(this.stillRaf);
+    this.motionQuery.removeEventListener('change', this.onMotionPreference);
     this.listeners.abort();
     this.labelAbort.abort();
     this.resizeObserver.disconnect();
@@ -1172,6 +1717,13 @@ export class RoomStage {
     this.cutaway.dispose();
     for (const btn of this.labels.values()) btn.remove();
     this.labels.clear();
+    this.labelCaptions.clear();
+    this.leaders.clear();
+    this.leaderSvg?.remove();
+    this.leaderSvg = null;
+    this.tipAlign.clear();
+    this.labelCompact = false;
+    this.compactSticky = false;
     this.nightNote?.remove();
     this.nightNote = null;
     if (useRoomStore.getState().hovered !== null) useRoomStore.getState().setHovered(null);
